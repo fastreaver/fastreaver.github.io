@@ -4,6 +4,8 @@ const firebaseConfig = await import('./firebase-config.js?v=' + Date.now())
   .then(m => m.firebaseConfig)
   .catch(() => null);
 
+import { holidayNames } from './holidays.js';
+
 const FB_VER = '10.12.2';
 const DEMO = !firebaseConfig || !firebaseConfig.apiKey;
 const CATS = [{ k: 'w', n: '업무' }, { k: 'd', n: '마감' }, { k: 'p', n: '개인' }, { k: 'e', n: '기타' }];
@@ -16,6 +18,10 @@ const pad = n => String(n).padStart(2, '0');
 const ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
 const parse = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
 const catOk = c => CATS.some(x => x.k === c) ? c : 'e';
+// 분류 이름: 내 할 일은 users/{uid}.cats, 팀은 teams/{id}.cats 에 저장 (없으면 기본 이름)
+let myCats = {};
+const catNames = () => { const t = cur !== 'me' && teams.find(x => x.id === cur); return (t ? t.cats : myCats) || {}; };
+const catName = k => String(catNames()[k] || CATS.find(x => x.k === k).n).slice(0, 12);
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const lsGet = (k, def) => { try { const v = localStorage.getItem(k); return v == null ? def : JSON.parse(v); } catch { return def; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* 저장 불가 */ } };
@@ -58,7 +64,9 @@ function demoBackend() {
     async renameTeam(id, name) { st.teams[id].name = name; save(); },
     async leaveTeam(id) { delete st.teams[id]; delete st.todos[id]; save(); },
     async setReminder() {}, async delReminder() {},
-    async enablePush() { return 'demo'; }, async dropPush() {}
+    async enablePush() { return 'demo'; }, async dropPush() {},
+    watchProfile(uid, cb) { const f = () => cb({ ...(st.cats || {}) }); subs.add(f); f(); return () => subs.delete(f); },
+    async saveCats(key, cats) { if (key === 'me') st.cats = cats; else st.teams[key].cats = cats; save(); }
   };
 }
 
@@ -102,6 +110,13 @@ async function firebaseBackend() {
       });
     },
     delReminder(key, id) { return F.deleteDoc(F.doc(db, 'reminders', key + '_' + id)); },
+
+    watchProfile(uid, cb) {
+      return F.onSnapshot(F.doc(db, 'users', uid), s => cb((s.data() || {}).cats || {}), e => console.error(e));
+    },
+    saveCats(key, cats) {
+      return key === 'me' ? F.setDoc(F.doc(db, 'users', me.uid), { cats }, { merge: true }) : F.updateDoc(F.doc(db, 'teams', key), { cats });
+    },
 
     // 이 기기에서 알림 받기: 권한(perm 은 미리 요청해 둔 Promise) → FCM 토큰 → pushTokens 에 저장
     async enablePush(perm) {
@@ -176,7 +191,7 @@ async function firebaseBackend() {
 /* ───────── 화면 상태 ───────── */
 let B = null, user = null;
 let teams = [], cur = lsGet('gachi-cur', 'me');
-let items = {}, unsubTodos = null, unsubTeams = null, fromCache = true;
+let items = {}, unsubTodos = null, unsubTeams = null, unsubProfile = null, fromCache = true;
 let todayS = ymd(new Date()), sel = todayS;
 let view = new Date(); view.setDate(1);
 let cat = 'w', editing = null, lastDel = null, toastT = 0, deferredInstall = null;
@@ -219,7 +234,7 @@ function pick(id) {
   if (id === cur && unsubTodos) return;
   cur = id; lsSet('gachi-cur', cur);
   if (unsubTodos) unsubTodos();
-  items = {}; editing = null; fromCache = true;
+  items = {}; editing = null; fromCache = true; catEdit = false;
   renderLists(); render(); refreshStatus();
   unsubTodos = B.watchTodos(cur, (m, cache) => {
     const next = {};
@@ -286,9 +301,10 @@ function renderCal() {
   const max = window.innerWidth < 600 ? 3 : 4;
   let h = '';
   for (let i = 0; i < cells; i++) {
-    const d = new Date(y, m, 1 - first + i), s = ymd(d), list = sorted(byDay[s] || []);
-    const cls = ['c', d.getMonth() !== m && 'out', d.getDay() === 0 && 'sun', d.getDay() === 6 && 'sat', s === todayS && 'today', s === sel && 'sel'].filter(Boolean).join(' ');
-    h += '<button class="' + cls + '" data-d="' + s + '" aria-label="' + (d.getMonth() + 1) + '월 ' + d.getDate() + '일, 할 일 ' + list.length + '개"><span class="n">' + d.getDate() + '</span>' +
+    const d = new Date(y, m, 1 - first + i), s = ymd(d), list = sorted(byDay[s] || []), hol = holidayNames(d);
+    const cls = ['c', d.getMonth() !== m && 'out', d.getDay() === 0 && 'sun', d.getDay() === 6 && 'sat', hol.length && 'hol', s === todayS && 'today', s === sel && 'sel'].filter(Boolean).join(' ');
+    h += '<button class="' + cls + '" data-d="' + s + '" aria-label="' + (d.getMonth() + 1) + '월 ' + d.getDate() + '일' + (hol.length ? ' ' + hol.join(', ') : '') + ', 할 일 ' + list.length + '개"><span class="n">' + d.getDate() + '</span>' +
+      (hol.length ? '<span class="hname">' + hol.join('·') + '</span>' : '') +
       list.slice(0, max).map(o => '<span class="chip ' + o.c + (o.done ? ' x' : '') + '">' + (o.tm ? '<b>' + esc(o.tm) + '</b> ' : '') + esc(o.t) + '</span>').join('') +
       (list.length > max ? '<span class="more">+' + (list.length - max) + '</span>' : '') + '</button>';
   }
@@ -300,13 +316,13 @@ function itemRow(o, overdue) {
     return '<li class="it"><form class="ed" data-ed="' + esc(o.id) + '"><input type="text" id="et" maxlength="200" value="' + esc(o.t) + '" aria-label="할 일 고치기">' +
       '<div class="opts"><input type="date" id="edt" value="' + esc(o.d) + '" aria-label="날짜"><input type="time" id="etm" value="' + esc(o.tm) + '" aria-label="시간 (비우면 종일)">' +
       rmSelect('erm', o.rm) + '<select id="ec" aria-label="분류">' +
-      CATS.map(c => '<option value="' + c.k + '"' + (c.k === o.c ? ' selected' : '') + '>' + c.n + '</option>').join('') +
+      CATS.map(c => '<option value="' + c.k + '"' + (c.k === o.c ? ' selected' : '') + '>' + esc(catName(c.k)) + '</option>').join('') +
       '</select></div><button class="go" type="submit">저장</button></form></li>';
   }
   const meta = [o.tm && '<b>' + esc(o.tm) + '</b>', cur !== 'me' && o.byName && esc(o.byName)].filter(Boolean).join(' · ');
   const bell = o.fa > Date.now() && !o.done ? '<span class="rmd" title="' + esc(RMS.find(r => r.v === o.rm).n) + '">' + BELL + '</span>' : '';
   return '<li class="it' + (o.done ? ' done' : '') + '"><button class="ck" data-ck="' + esc(o.id) + '" aria-label="' + (o.done ? '완료 취소' : '완료') + '">' + CHECK + '</button>' +
-    '<span class="dot ' + o.c + '" title="' + CATS.find(x => x.k === o.c).n + '"></span>' +
+    '<span class="dot ' + o.c + '" title="' + esc(catName(o.c)) + '"></span>' +
     '<button class="tx" data-tx="' + esc(o.id) + '"><span>' + esc(o.t) + '</span>' + (meta ? '<small>' + meta + '</small>' : '') + '</button>' + bell +
     (overdue ? '<span class="when">' + esc(o.d.slice(5).replace('-', '/')) + '</span><button class="mv" data-mv="' + esc(o.id) + '">오늘로</button>' : '') +
     '<button class="ic" data-del="' + esc(o.id) + '" aria-label="삭제">×</button></li>';
@@ -314,7 +330,8 @@ function itemRow(o, overdue) {
 
 function renderDay() {
   const d = parse(sel);
-  $('dh').textContent = (d.getMonth() + 1) + '월 ' + d.getDate() + '일 ' + DOW[d.getDay()] + '요일' + (sel === todayS ? ' · 오늘' : '');
+  const hol = holidayNames(d);
+  $('dh').textContent = (d.getMonth() + 1) + '월 ' + d.getDate() + '일 ' + DOW[d.getDay()] + '요일' + (sel === todayS ? ' · 오늘' : '') + (hol.length ? ' · ' + hol.join(', ') : '');
   const list = onDay(sel), doneN = list.filter(o => o.done).length;
   $('ds').textContent = list.length ? '할 일 ' + list.length + '개 중 ' + doneN + '개 끝냄' : '';
   $('nd').value = sel;
@@ -324,10 +341,21 @@ function renderDay() {
   const e = $('et');
   if (e && !(document.activeElement && document.activeElement.closest('.ed'))) { e.focus(); e.select(); }
 }
-function renderCats() {
-  $('cats').innerHTML = CATS.map(c => '<label><input type="radio" name="cat" value="' + c.k + '"' + (c.k === cat ? ' checked' : '') + '><span class="dot ' + c.k + '"></span>' + c.n + '</label>').join('');
+const PEN = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M11.2 2.3l2.5 2.5-8 8H3.2v-2.5zM10 3.5l2.5 2.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>';
+let catEdit = false;
+function renderCats(force) {
+  if (catEdit && !force) return; // 이름을 고치는 중에는 화면을 다시 그리지 않는다
+  if (catEdit) {
+    $('cats').innerHTML = '<form class="catform" id="catForm">' +
+      CATS.map(c => '<label class="ci"><span class="dot ' + c.k + '"></span><input type="text" maxlength="12" data-cat="' + c.k + '" value="' + esc(catName(c.k)) + '" aria-label="' + c.n + ' 분류 이름"></label>').join('') +
+      '<p class="cnote">' + (cur === 'me' ? '내 할 일에서만 바뀌어요.' : '이 팀의 팀원 모두에게 바뀌어요.') + ' 비워 두면 기본 이름으로 돌아가요.</p>' +
+      '<div class="line"><button class="go" type="submit">저장</button><button class="ghost" type="button" id="catCancel">취소</button></div></form>';
+    return;
+  }
+  $('cats').innerHTML = CATS.map(c => '<label><input type="radio" name="cat" value="' + c.k + '"' + (c.k === cat ? ' checked' : '') + '><span class="dot ' + c.k + '"></span>' + esc(catName(c.k)) + '</label>').join('') +
+    '<button type="button" class="pen" id="catEditBtn" aria-label="분류 이름 바꾸기" title="분류 이름 바꾸기">' + PEN + '</button>';
 }
-function render() { renderCal(); renderDay(); }
+function render() { renderCal(); renderDay(); renderCats(); }
 
 /* ───────── 팀 시트 ───────── */
 const inviteLink = id => location.origin + location.pathname + '?join=' + encodeURIComponent(id);
@@ -384,7 +412,26 @@ function bind() {
   $('next').onclick = () => { view = new Date(view.getFullYear(), view.getMonth() + 1, 1); renderCal(); };
   $('today').onclick = () => { todayS = ymd(new Date()); sel = todayS; view = new Date(); view.setDate(1); editing = null; render(); };
   $('teamBtn').onclick = () => openTeam('cur');
-  $('cats').addEventListener('change', e => { cat = e.target.value; });
+  $('cats').addEventListener('change', e => { if (e.target.name === 'cat') cat = e.target.value; });
+  $('cats').addEventListener('click', e => {
+    if (e.target.closest('#catEditBtn')) {
+      catEdit = true; renderCats(true);
+      const i = $('cats').querySelector('input'); if (i) { i.focus(); i.select(); }
+    } else if (e.target.closest('#catCancel')) { catEdit = false; renderCats(true); }
+  });
+  $('cats').addEventListener('submit', async e => {
+    e.preventDefault();
+    const cats = {};
+    for (const i of $('cats').querySelectorAll('input[data-cat]')) {
+      const v = i.value.trim().slice(0, 12);
+      if (v && v !== CATS.find(c => c.k === i.dataset.cat).n) cats[i.dataset.cat] = v;
+    }
+    const key = cur;
+    catEdit = false;
+    if (key === 'me') myCats = cats; else { const t = teams.find(x => x.id === key); if (t) t.cats = cats; }
+    render();
+    try { await B.saveCats(key, cats); toast('분류 이름을 바꿨어요'); } catch (err) { fail(err); }
+  });
   $('add').addEventListener('submit', e => {
     e.preventDefault();
     const t = $('nt').value.trim(); if (!t) return;
@@ -489,6 +536,9 @@ function onUser(u) {
   user = u;
   if (unsubTodos) { unsubTodos(); unsubTodos = null; }
   if (unsubTeams) { unsubTeams(); unsubTeams = null; }
+  if (unsubProfile) { unsubProfile(); unsubProfile = null; }
+  myCats = {};
+  if (u) unsubProfile = B.watchProfile(u.uid, c => { myCats = c; if (cur === 'me' && !document.activeElement?.closest('.ed')) render(); });
   $('gate').hidden = !!u; $('app').hidden = !u;
   if (!u) { teams = []; items = {}; return; }
   $('meBtn').innerHTML = u.photo ? '<img alt="" referrerpolicy="no-referrer" src="' + esc(u.photo) + '">' : esc(u.name.slice(0, 1));
@@ -509,7 +559,7 @@ function onUser(u) {
         doJoin(pendingJoin).catch(e => { console.error(e); toast(joinErr(e)); });
       }
     } else if (cur !== 'me' && !teams.some(t => t.id === cur)) { pick('me'); toast('그 팀 목록에서 빠졌어요'); }
-    else { renderLists(); refreshStatus(); }
+    else { renderLists(); refreshStatus(); if (cur !== 'me' && !document.activeElement?.closest('.ed')) render(); }
   }, e => { console.error(e); if (first) { first = false; pick('me'); } });
 }
 

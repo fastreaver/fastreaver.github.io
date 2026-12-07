@@ -177,7 +177,7 @@ Firebase 콘솔 **Authentication → 설정 → 승인된 도메인 → 도메�
 ## 앱을 고친 뒤 다시 올릴 때
 
 1. 고친 파일을 GitHub 저장소에 다시 올립니다 (**Add file → Upload files**, 같은 이름이면 덮어써져요).
-2. `sw.js` 맨 위의 `VERSION = 'gachi-v3'` 숫자를 하나 올려 주세요 (`gachi-v4`). 그래야 이미 설치한 사람들 앱도 새 버전으로 바뀝니다.
+2. `sw.js` 맨 위의 `VERSION = 'gachi-v4'` 숫자를 하나 올려 주세요 (`gachi-v5`). 그래야 이미 설치한 사람들 앱도 새 버전으로 바뀝니다.
 
 ## 무료 사용량
 

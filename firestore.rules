@@ -20,6 +20,21 @@ service cloud.firestore {
         && d.get('fa', 0) is number;
     }
 
+    // 분류 이름 (업무·마감·개인·기타 자리에 쓸 이름, 각 12자 이하)
+    function validCats(c) {
+      return c is map && c.keys().hasOnly(['w', 'd', 'p', 'e'])
+        && c.get('w', '') is string && c.get('w', '').size() <= 12
+        && c.get('d', '') is string && c.get('d', '').size() <= 12
+        && c.get('p', '') is string && c.get('p', '').size() <= 12
+        && c.get('e', '') is string && c.get('e', '').size() <= 12;
+    }
+
+    // ── 내 설정(분류 이름): 본인만 ──
+    match /users/{userId} {
+      allow read: if signedIn() && uid() == userId;
+      allow create, update: if signedIn() && uid() == userId && validCats(request.resource.data.get('cats', {}));
+    }
+
     function isTeamMember(teamId) {
       return uid() in get(/databases/$(database)/documents/teams/$(teamId)).data.members;
     }
@@ -73,6 +88,8 @@ service cloud.firestore {
         (isMember() && onlyChanged(['name'])
           && request.resource.data.name is string
           && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 30)
+        // 팀원: 분류 이름 바꾸기
+        || (isMember() && onlyChanged(['cats']) && validCats(request.resource.data.cats))
         // 초대받은 사람: 자기 자신만 팀원 목록 끝에 추가
         || (!(uid() in resource.data.members) && onlyChanged(['members', 'names'])
           && request.resource.data.members == resource.data.members.concat([uid()])
