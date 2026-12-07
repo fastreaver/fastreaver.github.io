@@ -51,8 +51,15 @@
       <p class="sub" id="ds"></p>
       <form class="add" id="add">
         <input type="text" id="nt" placeholder="할 일 입력" autocomplete="off" aria-label="새 할 일" maxlength="200">
-        <input type="date" id="nd" class="dt" aria-label="날짜">
         <button class="go" type="submit">추가</button>
+        <div class="opts">
+          <input type="date" id="nd" aria-label="날짜">
+          <input type="time" id="ntm" aria-label="시간 (비우면 종일)" title="비워 두면 종일">
+          <select id="nrm" aria-label="알림">
+            <option value="-1">알림 없음</option><option value="0">정시 알림</option><option value="10">10분 전</option>
+            <option value="30">30분 전</option><option value="60">1시간 전</option><option value="1440">하루 전</option>
+          </select>
+        </div>
       </form>
       <div class="cats" id="cats" role="radiogroup" aria-label="분류"></div>
       <ul id="list"></ul>
@@ -101,6 +108,11 @@
   <div class="sheet">
     <h2 id="meName"></h2>
     <p id="meMail"></p>
+    <section>
+      <h4>알림</h4>
+      <p id="pushTxt"></p>
+      <div class="line"><button class="go" id="pushOn" hidden>이 기기에서 알림 받기</button><button class="ghost" id="pushTest" hidden>시험 알림 보기</button></div>
+    </section>
     <section id="installBox" hidden>
       <h4>앱으로 설치</h4>
       <p>홈 화면이나 바탕화면에 아이콘으로 둘 수 있어요.</p>

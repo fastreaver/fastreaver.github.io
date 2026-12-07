@@ -19,7 +19,18 @@ const catOk = c => CATS.some(x => x.k === c) ? c : 'e';
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const lsGet = (k, def) => { try { const v = localStorage.getItem(k); return v == null ? def : JSON.parse(v); } catch { return def; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* 저장 불가 */ } };
-const clean = o => ({ t: String(o.t || '').slice(0, 200), d: String(o.d || ''), c: catOk(o.c), done: !!o.done, at: +o.at || 0, by: o.by || '', byName: o.byName || '' });
+// 알림: 몇 분 전에 알릴지 (-1 = 알림 없음). 시간이 없는 할 일은 그날 오전 9시를 기준으로 한다.
+const RMS = [{ v: -1, n: '알림 없음' }, { v: 0, n: '정시 알림' }, { v: 10, n: '10분 전' }, { v: 30, n: '30분 전' }, { v: 60, n: '1시간 전' }, { v: 1440, n: '하루 전' }];
+const rmOk = v => RMS.some(x => x.v === +v) ? +v : -1;
+const tmOk = s => /^([01]\d|2[0-3]):[0-5]\d$/.test(s || '') ? s : '';
+const fireAt = o => {
+  if (o.rm < 0 || o.done) return 0;
+  const [h, mi] = (o.tm || '09:00').split(':').map(Number);
+  const d = parse(o.d); d.setHours(h, mi, 0, 0);
+  return d.getTime() - o.rm * 60000;
+};
+const clean = o => ({ t: String(o.t || '').slice(0, 200), d: String(o.d || ''), c: catOk(o.c), done: !!o.done, at: +o.at || 0, by: o.by || '', byName: o.byName || '', tm: tmOk(o.tm), rm: rmOk(o.rm ?? -1), fa: +o.fa || 0 });
+const BELL = '<svg class="bell" viewBox="0 0 16 16" aria-label="알림 예약됨"><path d="M8 1.5a4.5 4.5 0 0 0-4.5 4.5v2.6L2.2 11h11.6l-1.3-2.4V6A4.5 4.5 0 0 0 8 1.5zM6.3 12.5a1.8 1.8 0 0 0 3.4 0z" fill="currentColor"/></svg>';
 
 /* ───────── 저장소: 체험 모드(이 기기) ───────── */
 function demoBackend() {
@@ -45,7 +56,9 @@ function demoBackend() {
     async createTeam(name) { const id = 'demo' + newId(); st.teams[id] = { name, owner: 'demo', members: ['demo'], names: { demo: me.name } }; st.todos[id] = {}; save(); return id; },
     async joinTeam() { throw new Error('demo'); },
     async renameTeam(id, name) { st.teams[id].name = name; save(); },
-    async leaveTeam(id) { delete st.teams[id]; delete st.todos[id]; save(); }
+    async leaveTeam(id) { delete st.teams[id]; delete st.todos[id]; save(); },
+    async setReminder() {}, async delReminder() {},
+    async enablePush() { return 'demo'; }, async dropPush() {}
   };
 }
 
@@ -81,6 +94,37 @@ async function firebaseBackend() {
       }
     },
     signOut() { return A.signOut(auth); },
+
+    // 알림 예약: reminders/{목록_할일id} 에 적어 두면 GitHub Actions 가 시간이 되면 보낸다
+    setReminder(key, id, o) {
+      return F.setDoc(F.doc(db, 'reminders', key + '_' + id), {
+        team: key === 'me' ? '' : key, owner: me.uid, todo: id, fireAt: o.fa, t: o.t, tm: o.tm, d: o.d, rm: o.rm
+      });
+    },
+    delReminder(key, id) { return F.deleteDoc(F.doc(db, 'reminders', key + '_' + id)); },
+
+    // 이 기기에서 알림 받기: 권한(perm 은 미리 요청해 둔 Promise) → FCM 토큰 → pushTokens 에 저장
+    async enablePush(perm) {
+      if (!firebaseConfig.vapidKey) return 'nokey';
+      if (!('Notification' in window) || !('serviceWorker' in navigator)) return 'unsupported';
+      const M = await import(base + 'firebase-messaging.js');
+      if (!(await M.isSupported().catch(() => false))) return 'unsupported';
+      if ((await perm) !== 'granted') return 'denied';
+      const reg = await navigator.serviceWorker.register('sw.js');
+      await navigator.serviceWorker.ready;
+      const token = await M.getToken(M.getMessaging(app), { vapidKey: firebaseConfig.vapidKey, serviceWorkerRegistration: reg });
+      if (!token) return 'fail';
+      const old = lsGet('gachi-token', '');
+      if (old && old !== token) await F.deleteDoc(F.doc(db, 'pushTokens', old)).catch(() => {});
+      await F.setDoc(F.doc(db, 'pushTokens', token), { uid: me.uid, at: Date.now(), ua: navigator.userAgent.slice(0, 150) });
+      lsSet('gachi-token', token);
+      return 'on';
+    },
+    async dropPush() {
+      const tok = lsGet('gachi-token', '');
+      if (tok) await F.deleteDoc(F.doc(db, 'pushTokens', tok)).catch(() => {});
+      lsSet('gachi-token', '');
+    },
     watchTeams(uid, cb, err) {
       const q = F.query(F.collection(db, 'teams'), F.where('members', 'array-contains', uid));
       return F.onSnapshot(q, s => cb(s.docs.map(d => ({ id: d.id, ...d.data() }))), err);
@@ -136,7 +180,9 @@ let items = {}, unsubTodos = null, unsubTeams = null, fromCache = true;
 let todayS = ymd(new Date()), sel = todayS;
 let view = new Date(); view.setDate(1);
 let cat = 'w', editing = null, lastDel = null, toastT = 0, deferredInstall = null;
-const pendingJoin = (new URLSearchParams(location.search).get('join') || '').trim();
+const qs = new URLSearchParams(location.search);
+const pendingJoin = (qs.get('join') || '').trim();
+const openAt = { l: (qs.get('l') || '').replace(/[^A-Za-z0-9_-]/g, ''), d: /^\d{4}-\d\d-\d\d$/.test(qs.get('d') || '') ? qs.get('d') : '' };
 
 function status(cls, txt) { const s = $('st'); s.className = 'status ' + cls; s.innerHTML = '<b></b>' + esc(txt); }
 function refreshStatus() {
@@ -185,17 +231,49 @@ function pick(id) {
   }, e => { fail(e); status('', '목록을 불러오지 못했어요'); });
 }
 
-async function put(id, o) {
+// 할 일 저장 + 알림 예약 맞추기. prev = 바꾸기 전 값(없으면 새 할 일)
+async function put(id, o, prev) {
+  o = clean(o);
+  o.fa = fireAt(o);
+  const key = cur;
   items[id] = o; render();
-  try { await B.putTodo(cur, id, o); } catch (e) { fail(e); }
+  try {
+    await B.putTodo(key, id, o);
+    if (o.fa > Date.now()) { if (!prev || prev.fa !== o.fa || prev.t !== o.t) await B.setReminder(key, id, o); }
+    else if (prev && prev.fa) await B.delReminder(key, id);
+  } catch (e) { fail(e); }
 }
 async function del(id) {
+  const prev = items[id], key = cur;
   delete items[id]; render();
-  try { await B.delTodo(cur, id); } catch (e) { fail(e); }
+  try {
+    await B.delTodo(key, id);
+    if (prev && prev.fa) await B.delReminder(key, id);
+  } catch (e) { fail(e); }
 }
 
+// 알림 권한 요청은 버튼을 누른 그 순간에 해야 해서, 기다리지 않고 바로 부른다
+let pushState = lsGet('gachi-push', '');
+function askPush(quiet) {
+  if (B.demo) { if (!quiet) toast('체험 모드에서는 알림이 오지 않아요'); return; }
+  if (!('Notification' in window)) { if (!quiet) toast(/iPhone|iPad/.test(navigator.userAgent) ? '아이폰은 홈 화면에 추가한 앱에서만 알림을 받을 수 있어요' : '이 브라우저는 알림을 지원하지 않아요'); return; }
+  const perm = Notification.permission === 'default' ? Notification.requestPermission() : Promise.resolve(Notification.permission);
+  return B.enablePush(perm).then(s => {
+    pushState = s; lsSet('gachi-push', s);
+    if (quiet) return s;
+    if (s === 'denied') toast('알림이 막혀 있어요. 브라우저 설정에서 이 사이트 알림을 허용해 주세요.');
+    else if (s === 'nokey') toast('알림 설정(웹 푸시 키)이 아직 안 되어 있어요');
+    else if (s === 'unsupported') toast('이 기기·브라우저는 알림을 지원하지 않아요');
+    else if (s === 'fail') toast('알림을 켜지 못했어요. 잠시 후 다시 시도해 주세요.');
+    return s;
+  }).catch(e => { console.error(e); if (!quiet) toast('알림을 켜지 못했어요'); });
+}
+const pushReady = () => pushState === 'on' && 'Notification' in window && Notification.permission === 'granted';
+
 /* ───────── 달력 / 하루 목록 ───────── */
-const sorted = list => list.sort((a, b) => (a.done - b.done) || (a.at - b.at));
+// 끝낸 일은 아래로, 종일 일정 먼저, 그다음 시간 순
+const sorted = list => list.sort((a, b) => (a.done - b.done) || (a.tm || '').localeCompare(b.tm || '') || (a.at - b.at));
+const rmSelect = (id, v) => '<select id="' + id + '" aria-label="알림">' + RMS.map(r => '<option value="' + r.v + '"' + (r.v === v ? ' selected' : '') + '>' + r.n + '</option>').join('') + '</select>';
 const onDay = s => sorted(Object.entries(items).filter(([, o]) => o.d === s).map(([id, o]) => ({ id, ...o })));
 
 function renderCal() {
@@ -211,7 +289,7 @@ function renderCal() {
     const d = new Date(y, m, 1 - first + i), s = ymd(d), list = sorted(byDay[s] || []);
     const cls = ['c', d.getMonth() !== m && 'out', d.getDay() === 0 && 'sun', d.getDay() === 6 && 'sat', s === todayS && 'today', s === sel && 'sel'].filter(Boolean).join(' ');
     h += '<button class="' + cls + '" data-d="' + s + '" aria-label="' + (d.getMonth() + 1) + '월 ' + d.getDate() + '일, 할 일 ' + list.length + '개"><span class="n">' + d.getDate() + '</span>' +
-      list.slice(0, max).map(o => '<span class="chip ' + o.c + (o.done ? ' x' : '') + '">' + esc(o.t) + '</span>').join('') +
+      list.slice(0, max).map(o => '<span class="chip ' + o.c + (o.done ? ' x' : '') + '">' + (o.tm ? '<b>' + esc(o.tm) + '</b> ' : '') + esc(o.t) + '</span>').join('') +
       (list.length > max ? '<span class="more">+' + (list.length - max) + '</span>' : '') + '</button>';
   }
   $('grid').innerHTML = h;
@@ -220,14 +298,16 @@ function renderCal() {
 function itemRow(o, overdue) {
   if (editing === o.id) {
     return '<li class="it"><form class="ed" data-ed="' + esc(o.id) + '"><input type="text" id="et" maxlength="200" value="' + esc(o.t) + '" aria-label="할 일 고치기">' +
-      '<div class="row"><input type="date" id="edt" value="' + esc(o.d) + '" aria-label="날짜"><select id="ec" aria-label="분류">' +
+      '<div class="opts"><input type="date" id="edt" value="' + esc(o.d) + '" aria-label="날짜"><input type="time" id="etm" value="' + esc(o.tm) + '" aria-label="시간 (비우면 종일)">' +
+      rmSelect('erm', o.rm) + '<select id="ec" aria-label="분류">' +
       CATS.map(c => '<option value="' + c.k + '"' + (c.k === o.c ? ' selected' : '') + '>' + c.n + '</option>').join('') +
       '</select></div><button class="go" type="submit">저장</button></form></li>';
   }
-  const who = cur !== 'me' && o.byName ? '<small>' + esc(o.byName) + '</small>' : '';
+  const meta = [o.tm && '<b>' + esc(o.tm) + '</b>', cur !== 'me' && o.byName && esc(o.byName)].filter(Boolean).join(' · ');
+  const bell = o.fa > Date.now() && !o.done ? '<span class="rmd" title="' + esc(RMS.find(r => r.v === o.rm).n) + '">' + BELL + '</span>' : '';
   return '<li class="it' + (o.done ? ' done' : '') + '"><button class="ck" data-ck="' + esc(o.id) + '" aria-label="' + (o.done ? '완료 취소' : '완료') + '">' + CHECK + '</button>' +
     '<span class="dot ' + o.c + '" title="' + CATS.find(x => x.k === o.c).n + '"></span>' +
-    '<button class="tx" data-tx="' + esc(o.id) + '"><span>' + esc(o.t) + '</span>' + who + '</button>' +
+    '<button class="tx" data-tx="' + esc(o.id) + '"><span>' + esc(o.t) + '</span>' + (meta ? '<small>' + meta + '</small>' : '') + '</button>' + bell +
     (overdue ? '<span class="when">' + esc(o.d.slice(5).replace('-', '/')) + '</span><button class="mv" data-mv="' + esc(o.id) + '">오늘로</button>' : '') +
     '<button class="ic" data-del="' + esc(o.id) + '" aria-label="삭제">×</button></li>';
 }
@@ -308,17 +388,20 @@ function bind() {
   $('add').addEventListener('submit', e => {
     e.preventDefault();
     const t = $('nt').value.trim(); if (!t) return;
-    const o = { t: t.slice(0, 200), d: $('nd').value || sel, c: cat, done: false, at: Date.now() };
+    const rm = rmOk($('nrm').value);
+    if (rm >= 0 && !pushReady()) askPush();
+    const o = { t: t.slice(0, 200), d: $('nd').value || sel, tm: tmOk($('ntm').value), rm, c: cat, done: false, at: Date.now() };
     if (cur !== 'me') { o.by = user.uid; o.byName = user.name; }
-    put(newId(), o);
-    $('nt').value = ''; $('nt').focus();
+    if (rm >= 0 && fireAt(clean(o)) <= Date.now()) toast('알림 시간이 이미 지나서 알림은 오지 않아요');
+    put(newId(), o, null);
+    $('nt').value = ''; $('ntm').value = ''; $('nrm').value = '-1'; $('nt').focus();
   });
   document.addEventListener('click', e => {
     const t = e.target.closest('[data-ck],[data-tx],[data-del],[data-mv]'); if (!t) return;
     const id = t.dataset.ck || t.dataset.tx || t.dataset.del || t.dataset.mv, o = items[id]; if (!o) return;
-    if (t.dataset.ck) put(id, { ...o, done: !o.done });
+    if (t.dataset.ck) put(id, { ...o, done: !o.done }, o);
     else if (t.dataset.tx) { editing = id; renderDay(); }
-    else if (t.dataset.mv) put(id, { ...o, d: todayS });
+    else if (t.dataset.mv) put(id, { ...o, d: todayS }, o);
     else { lastDel = { key: cur, id, o }; del(id); toast('"' + (o.t.length > 14 ? o.t.slice(0, 14) + '…' : o.t) + '" 삭제함', true); }
   });
   document.addEventListener('submit', e => {
@@ -326,13 +409,14 @@ function bind() {
     e.preventDefault();
     const id = f.dataset.ed, o = items[id]; editing = null;
     if (!o) return renderDay();
-    const t = $('et').value.trim(), d = $('edt').value || o.d, c = catOk($('ec').value);
+    const t = $('et').value.trim(), d = $('edt').value || o.d, c = catOk($('ec').value), tm = tmOk($('etm').value), rm = rmOk($('erm').value);
     if (!t) { lastDel = { key: cur, id, o }; del(id); toast('삭제함', true); return; }
-    if (t !== o.t || d !== o.d || c !== o.c) put(id, { ...o, t: t.slice(0, 200), d, c }); else renderDay();
+    if (rm >= 0 && rm !== o.rm && !pushReady()) askPush();
+    if (t !== o.t || d !== o.d || c !== o.c || tm !== o.tm || rm !== o.rm) put(id, { ...o, t: t.slice(0, 200), d, c, tm, rm }, o); else renderDay();
   });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && editing) { editing = null; renderDay(); } });
   $('undo').onclick = () => {
-    if (lastDel && lastDel.key === cur) put(lastDel.id, lastDel.o);
+    if (lastDel && lastDel.key === cur) put(lastDel.id, lastDel.o, null);
     lastDel = null; $('toast').classList.remove('on');
   };
 
@@ -371,9 +455,24 @@ function bind() {
   };
 
   // 내 계정
-  $('meBtn').onclick = () => { $('meName').textContent = user.name; $('meMail').textContent = user.email; $('installBox').hidden = !deferredInstall; $('meDlg').showModal(); };
+  const showPush = () => {
+    const on = pushReady();
+    $('pushTxt').textContent = B.demo ? '체험 모드에서는 알림이 오지 않아요.'
+      : on ? '이 기기에서 알림을 받아요. 앱을 닫아도 와요 (몇 분 늦을 수 있어요).'
+      : '이 기기에서는 아직 알림을 받지 않아요.';
+    $('pushOn').hidden = on || B.demo;
+    $('pushTest').hidden = !on;
+  };
+  $('meBtn').onclick = () => { $('meName').textContent = user.name; $('meMail').textContent = user.email; $('installBox').hidden = !deferredInstall; showPush(); $('meDlg').showModal(); };
   $('meClose').onclick = () => $('meDlg').close();
-  $('logout').onclick = async () => { $('meDlg').close(); await B.signOut(); };
+  $('pushOn').onclick = async () => { const s = await askPush(); if (s === 'on') toast('알림을 켰어요'); showPush(); };
+  $('pushTest').onclick = async () => {
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      await reg.showNotification('같이할일', { body: '알림이 이렇게 보여요', icon: 'icons/icon-192.png', badge: 'icons/icon-192.png' });
+    } catch (e) { console.error(e); toast('시험 알림을 띄우지 못했어요'); }
+  };
+  $('logout').onclick = async () => { $('meDlg').close(); await B.dropPush(); pushState = ''; lsSet('gachi-push', ''); await B.signOut(); };
   $('installBtn').onclick = async () => { if (!deferredInstall) return; deferredInstall.prompt(); await deferredInstall.userChoice; deferredInstall = null; $('meDlg').close(); };
   window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferredInstall = e; });
 
@@ -398,7 +497,13 @@ function onUser(u) {
     teams = list;
     if (first) {
       first = false;
+      // 알림을 눌러 열었으면 그 목록·날짜로
+      if (openAt.l) cur = openAt.l;
+      if (openAt.d) { sel = openAt.d; const d = parse(sel); view = new Date(d.getFullYear(), d.getMonth(), 1); }
+      if (openAt.l || openAt.d) history.replaceState(null, '', location.pathname);
       pick(cur);
+      // 이미 알림을 허용한 기기면 토큰을 조용히 새로 고친다
+      if (!B.demo && 'Notification' in window && Notification.permission === 'granted') askPush(true);
       if (pendingJoin && !B.demo) {
         history.replaceState(null, '', location.pathname);
         doJoin(pendingJoin).catch(e => { console.error(e); toast(joinErr(e)); });

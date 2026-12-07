@@ -6,5 +6,7 @@ export const firebaseConfig = {apiKey: "AIzaSyB9SQ-O_g2Ss-mhxrNMKZAoS1Jw-79uEQ4"
   projectId: "reaverplan",
   storageBucket: "reaverplan.firebasestorage.app",
   messagingSenderId: "620296726171",
-  appId: "1:620296726171:web:750dbe8d0f62f5de8ec83e"
+  appId: "1:620296726171:web:750dbe8d0f62f5de8ec83e",
+  // 알림용 웹 푸시 키 (README "알림 설정 1단계"): 프로젝트 설정 → 클라우드 메시징 → 웹 푸시 인증서
+  vapidKey: "BMqYmTqUYWWw3s6zULSE7goV6W_SzhDeK86_UNxj76tH4DDAYKfkM3CAtQtnUAfHXv4Jgqo-6KOir5GFwTHAqSM"
 };

@@ -22,6 +22,8 @@
 | `firestore.rules` | 보안 규칙: 남의 목록을 못 보게 막음 (4단계) |
 | `manifest.webmanifest`, `sw.js`, `icons/` | 앱으로 설치하기와 오프라인용 |
 | `.nojekyll` | GitHub Pages 에서 `.well-known` 폴더를 올리는 데 필요 (지우지 마세요) |
+| `scripts/send_reminders.py`, `scripts/requirements.txt` | 알림 보내는 프로그램 (GitHub Actions 가 실행) |
+| `.github/workflows/remind.yml` | 5분마다 알림 프로그램을 실행하라는 설정 |
 
 ---
 
@@ -88,6 +90,55 @@ Firebase 콘솔 **Authentication → 설정 → 승인된 도메인 → 도메�
 
 ---
 
+## 알림 설정 (앱을 꺼도 알림 받기)
+
+할 일을 추가할 때 시간과 알림(정시, 10분 전, 30분 전, 1시간 전, 하루 전)을 고르면, 그 시간에 휴대폰과 PC로 알림이 옵니다.
+팀 목록의 할 일은 팀원 모두에게 알림이 가요. 시간을 비워 두면 그날 오전 9시를 기준으로 알려요.
+
+- 알림은 GitHub Actions 가 **5분마다** 확인해서 보내요. 그래서 보통 0~10분쯤 늦고, GitHub 가 붐빌 때는 더 늦을 수 있어요.
+- 아이폰은 사파리에서 **홈 화면에 추가한 앱**으로 열었을 때만 알림을 받을 수 있어요 (iOS 16.4 이상).
+- 저장소에 60일 동안 아무 변경이 없으면 GitHub 가 예약 실행을 멈춰요. 그럴 때는 **Actions** 탭에서 다시 켜 주세요 (이메일로도 알려 줘요).
+
+### 알림 1단계. 웹 푸시 키 만들기
+
+1. Firebase 콘솔 왼쪽 위 **톱니바퀴 → 프로젝트 설정 → 클라우드 메시징** 탭으로 갑니다.
+2. 아래쪽 **웹 구성 → 웹 푸시 인증서 → 키 쌍 생성**을 누릅니다.
+3. 생긴 긴 글자(키 쌍)를 복사해서 `firebase-config.js` 의 `vapidKey: ""` 따옴표 안에 붙여 넣습니다.
+
+> 이 키는 공개돼도 괜찮은 키예요.
+
+### 알림 2단계. 서비스 계정 키 만들기 (비밀!)
+
+1. 같은 **프로젝트 설정**에서 **서비스 계정** 탭으로 갑니다.
+2. **새 비공개 키 생성 → 키 생성**을 누르면 `.json` 파일이 내려받아집니다.
+3. 메모장으로 그 파일을 열어 **내용 전체**를 복사해 둡니다.
+
+> ⚠ 이 파일은 데이터베이스를 마음대로 고칠 수 있는 **열쇠**예요. 절대 GitHub 저장소에 파일로 올리지 마세요. 다음 단계의 Secrets 칸에만 넣고, 다 쓰면 파일은 지워도 됩니다.
+
+### 알림 3단계. GitHub 에 비밀 키 넣기
+
+1. GitHub 저장소 → **Settings → Secrets and variables → Actions → New repository secret**을 누릅니다.
+2. Name 에 `FIREBASE_SERVICE_ACCOUNT` 를 넣습니다.
+3. Secret 에 2단계에서 복사한 json 내용 전체를 붙여 넣고 **Add secret**을 누릅니다.
+
+### 알림 4단계. 파일 올리기
+
+1. 고친 파일(`index.html`, `app.js`, `styles.css`, `sw.js`, `firebase-config.js`, `firestore.rules`, `README.md`)과 `scripts` 폴더를 **Add file → Upload files** 로 올립니다.
+2. `.github` 폴더는 끌어다 놓기가 잘 안 될 수 있어요. 그래서 이렇게 만듭니다.
+   - **Add file → Create new file** 을 누릅니다.
+   - 파일 이름 칸에 `.github/workflows/remind.yml` 을 입력합니다. `/` 를 치면 폴더가 저절로 생겨요.
+   - 내용 칸에 `remind.yml` 파일 내용을 붙여 넣고 **Commit changes** 를 누릅니다.
+3. Firebase 콘솔 **Firestore → 규칙** 탭에 새 `firestore.rules` 내용을 다시 붙여 넣고 **게시**합니다.
+
+### 알림 5단계. 확인
+
+1. 앱에서 오른쪽 위 동그라미(내 계정) → **이 기기에서 알림 받기**를 누르고, 브라우저가 물어보면 **허용**합니다.
+2. **시험 알림 보기**를 눌러 알림이 화면에 뜨는지 봅니다.
+3. 몇 분 뒤 시간으로 할 일을 하나 만들고 **정시 알림**을 고릅니다.
+4. GitHub 저장소 **Actions** 탭 → **할 일 알림 보내기 → Run workflow** 를 누르면 5분을 기다리지 않고 바로 실행돼요. 실행 기록을 열면 "보낸 알림 N개" 처럼 결과가 보여요.
+
+---
+
 ## 7단계. 안드로이드 APK 만들기 (PWABuilder)
 
 1. https://www.pwabuilder.com 에서 내 앱 주소(`https://내아이디.github.io/`)를 넣고 **Start** 를 누릅니다.
@@ -126,7 +177,7 @@ Firebase 콘솔 **Authentication → 설정 → 승인된 도메인 → 도메�
 ## 앱을 고친 뒤 다시 올릴 때
 
 1. 고친 파일을 GitHub 저장소에 다시 올립니다 (**Add file → Upload files**, 같은 이름이면 덮어써져요).
-2. `sw.js` 맨 위의 `VERSION = 'gachi-v1'` 숫자를 하나 올려 주세요 (`gachi-v2`). 그래야 이미 설치한 사람들 앱도 새 버전으로 바뀝니다.
+2. `sw.js` 맨 위의 `VERSION = 'gachi-v3'` 숫자를 하나 올려 주세요 (`gachi-v4`). 그래야 이미 설치한 사람들 앱도 새 버전으로 바뀝니다.
 
 ## 무료 사용량
 
