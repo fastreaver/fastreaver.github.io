@@ -19,8 +19,28 @@ const ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.get
 const parse = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
 const catOk = c => CATS.some(x => x.k === c) ? c : 'e';
 // 분류 이름: 내 할 일은 users/{uid}.cats, 팀은 teams/{id}.cats 에 저장 (없으면 기본 이름)
-let myCats = {};
-const catNames = () => { const t = cur !== 'me' && teams.find(x => x.id === cur); return (t ? t.cats : myCats) || {}; };
+let myCats = {}, myColors = {};
+const curTeam = () => cur !== 'me' && teams.find(x => x.id === cur);
+const catNames = () => { const t = curTeam(); return (t ? t.cats : myCats) || {}; };
+// 분류 색: 글자가 잘 보이는 색 12가지 중에서 고른다 (t = 칩 글자색)
+const PALETTE = [
+  { c: '#3fb59a', t: '#ffffff', n: '초록' }, { c: '#e5525f', t: '#ffffff', n: '빨강' }, { c: '#f2c84b', t: '#3b2f00', n: '노랑' },
+  { c: '#dfe1e4', t: '#3d4146', n: '회색' }, { c: '#3b82f6', t: '#ffffff', n: '파랑' }, { c: '#8b5cf6', t: '#ffffff', n: '보라' },
+  { c: '#ec4899', t: '#ffffff', n: '분홍' }, { c: '#f97316', t: '#ffffff', n: '주황' }, { c: '#15803d', t: '#ffffff', n: '진초록' },
+  { c: '#38bdf8', t: '#06283d', n: '하늘' }, { c: '#a16207', t: '#ffffff', n: '갈색' }, { c: '#334155', t: '#ffffff', n: '먹색' }
+];
+const DEF_COLOR = { w: '#3fb59a', d: '#e5525f', p: '#f2c84b', e: '#dfe1e4' };
+const catColors = () => { const t = curTeam(); return (t ? t.colors : myColors) || {}; };
+const colorOf = k => { const c = catColors()[k]; return PALETTE.some(p => p.c === c) ? c : DEF_COLOR[k]; };
+// 정한 색을 CSS 변수로 (정하지 않은 칸은 기본 스타일 그대로: 회색은 어두운 화면에서 어둡게)
+function applyColors() {
+  const st = document.documentElement.style, cc = catColors();
+  for (const c of CATS) {
+    const p = PALETTE.find(x => x.c === cc[c.k]);
+    if (p && p.c !== DEF_COLOR[c.k]) { st.setProperty('--' + c.k, p.c); st.setProperty('--' + c.k + 't', p.t); }
+    else { st.removeProperty('--' + c.k); st.removeProperty('--' + c.k + 't'); }
+  }
+}
 const catName = k => String(catNames()[k] || CATS.find(x => x.k === k).n).slice(0, 12);
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const lsGet = (k, def) => { try { const v = localStorage.getItem(k); return v == null ? def : JSON.parse(v); } catch { return def; } };
@@ -65,8 +85,8 @@ function demoBackend() {
     async leaveTeam(id) { delete st.teams[id]; delete st.todos[id]; save(); },
     async setReminder() {}, async delReminder() {},
     async enablePush() { return 'demo'; }, async dropPush() {},
-    watchProfile(uid, cb) { const f = () => cb({ ...(st.cats || {}) }); subs.add(f); f(); return () => subs.delete(f); },
-    async saveCats(key, cats) { if (key === 'me') st.cats = cats; else st.teams[key].cats = cats; save(); }
+    watchProfile(uid, cb) { const f = () => cb({ cats: { ...(st.cats || {}) }, colors: { ...(st.colors || {}) } }); subs.add(f); f(); return () => subs.delete(f); },
+    async saveCats(key, cats, colors) { if (key === 'me') { st.cats = cats; st.colors = colors; } else { st.teams[key].cats = cats; st.teams[key].colors = colors; } save(); }
   };
 }
 
@@ -112,10 +132,10 @@ async function firebaseBackend() {
     delReminder(key, id) { return F.deleteDoc(F.doc(db, 'reminders', key + '_' + id)); },
 
     watchProfile(uid, cb) {
-      return F.onSnapshot(F.doc(db, 'users', uid), s => cb((s.data() || {}).cats || {}), e => console.error(e));
+      return F.onSnapshot(F.doc(db, 'users', uid), s => { const d = s.data() || {}; cb({ cats: d.cats || {}, colors: d.colors || {} }); }, e => console.error(e));
     },
-    saveCats(key, cats) {
-      return key === 'me' ? F.setDoc(F.doc(db, 'users', me.uid), { cats }, { merge: true }) : F.updateDoc(F.doc(db, 'teams', key), { cats });
+    saveCats(key, cats, colors) {
+      return key === 'me' ? F.setDoc(F.doc(db, 'users', me.uid), { cats, colors }, { merge: true }) : F.updateDoc(F.doc(db, 'teams', key), { cats, colors });
     },
 
     // 이 기기에서 알림 받기: 권한(perm 은 미리 요청해 둔 Promise) → FCM 토큰 → pushTokens 에 저장
@@ -342,20 +362,22 @@ function renderDay() {
   if (e && !(document.activeElement && document.activeElement.closest('.ed'))) { e.focus(); e.select(); }
 }
 const PEN = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M11.2 2.3l2.5 2.5-8 8H3.2v-2.5zM10 3.5l2.5 2.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>';
-let catEdit = false;
+let catEdit = false, colorDraft = {};
+const swatches = k => '<div class="sw" role="radiogroup" aria-label="' + esc(catName(k)) + ' 색">' +
+  PALETTE.map(p => '<button type="button" role="radio" aria-checked="' + (colorDraft[k] === p.c) + '" aria-label="' + p.n + '" title="' + p.n + '" data-sw="' + k + '" data-c="' + p.c + '" style="background:' + p.c + '"></button>').join('') + '</div>';
 function renderCats(force) {
   if (catEdit && !force) return; // 이름을 고치는 중에는 화면을 다시 그리지 않는다
   if (catEdit) {
     $('cats').innerHTML = '<form class="catform" id="catForm">' +
-      CATS.map(c => '<label class="ci"><span class="dot ' + c.k + '"></span><input type="text" maxlength="12" data-cat="' + c.k + '" value="' + esc(catName(c.k)) + '" aria-label="' + c.n + ' 분류 이름"></label>').join('') +
-      '<p class="cnote">' + (cur === 'me' ? '내 할 일에서만 바뀌어요.' : '이 팀의 팀원 모두에게 바뀌어요.') + ' 비워 두면 기본 이름으로 돌아가요.</p>' +
+      CATS.map(c => '<div class="cb"><label class="ci"><span class="dot" data-dot="' + c.k + '" style="background:' + colorDraft[c.k] + '"></span><input type="text" maxlength="12" data-cat="' + c.k + '" value="' + esc(catName(c.k)) + '" aria-label="' + c.n + ' 분류 이름"></label>' + swatches(c.k) + '</div>').join('') +
+      '<p class="cnote">' + (cur === 'me' ? '내 할 일에서만 바뀌어요.' : '이 팀의 팀원 모두에게 바뀌어요.') + ' 이름을 비워 두면 기본 이름으로 돌아가요.</p>' +
       '<div class="line"><button class="go" type="submit">저장</button><button class="ghost" type="button" id="catCancel">취소</button></div></form>';
     return;
   }
   $('cats').innerHTML = CATS.map(c => '<label><input type="radio" name="cat" value="' + c.k + '"' + (c.k === cat ? ' checked' : '') + '><span class="dot ' + c.k + '"></span>' + esc(catName(c.k)) + '</label>').join('') +
-    '<button type="button" class="pen" id="catEditBtn" aria-label="분류 이름 바꾸기" title="분류 이름 바꾸기">' + PEN + '</button>';
+    '<button type="button" class="pen" id="catEditBtn" aria-label="분류 이름·색 바꾸기" title="분류 이름·색 바꾸기">' + PEN + '</button>';
 }
-function render() { renderCal(); renderDay(); renderCats(); }
+function render() { applyColors(); renderCal(); renderDay(); renderCats(); }
 
 /* ───────── 팀 시트 ───────── */
 const inviteLink = id => location.origin + location.pathname + '?join=' + encodeURIComponent(id);
@@ -414,9 +436,16 @@ function bind() {
   $('teamBtn').onclick = () => openTeam('cur');
   $('cats').addEventListener('change', e => { if (e.target.name === 'cat') cat = e.target.value; });
   $('cats').addEventListener('click', e => {
+    const sw = e.target.closest('[data-sw]');
     if (e.target.closest('#catEditBtn')) {
+      colorDraft = Object.fromEntries(CATS.map(c => [c.k, colorOf(c.k)]));
       catEdit = true; renderCats(true);
       const i = $('cats').querySelector('input'); if (i) { i.focus(); i.select(); }
+    } else if (sw) {
+      // 색 고르기: 저장 전까지는 편집 화면의 점만 바뀐다
+      colorDraft[sw.dataset.sw] = sw.dataset.c;
+      $('cats').querySelector('[data-dot="' + sw.dataset.sw + '"]').style.background = sw.dataset.c;
+      for (const b of sw.parentElement.children) b.setAttribute('aria-checked', String(b === sw));
     } else if (e.target.closest('#catCancel')) { catEdit = false; renderCats(true); }
   });
   $('cats').addEventListener('submit', async e => {
@@ -426,11 +455,13 @@ function bind() {
       const v = i.value.trim().slice(0, 12);
       if (v && v !== CATS.find(c => c.k === i.dataset.cat).n) cats[i.dataset.cat] = v;
     }
+    const colors = {};
+    for (const c of CATS) if (colorDraft[c.k] && colorDraft[c.k] !== DEF_COLOR[c.k]) colors[c.k] = colorDraft[c.k];
     const key = cur;
     catEdit = false;
-    if (key === 'me') myCats = cats; else { const t = teams.find(x => x.id === key); if (t) t.cats = cats; }
+    if (key === 'me') { myCats = cats; myColors = colors; } else { const t = teams.find(x => x.id === key); if (t) { t.cats = cats; t.colors = colors; } }
     render();
-    try { await B.saveCats(key, cats); toast('분류 이름을 바꿨어요'); } catch (err) { fail(err); }
+    try { await B.saveCats(key, cats, colors); toast('분류 이름과 색을 저장했어요'); } catch (err) { fail(err); }
   });
   $('add').addEventListener('submit', e => {
     e.preventDefault();
@@ -537,8 +568,8 @@ function onUser(u) {
   if (unsubTodos) { unsubTodos(); unsubTodos = null; }
   if (unsubTeams) { unsubTeams(); unsubTeams = null; }
   if (unsubProfile) { unsubProfile(); unsubProfile = null; }
-  myCats = {};
-  if (u) unsubProfile = B.watchProfile(u.uid, c => { myCats = c; if (cur === 'me' && !document.activeElement?.closest('.ed')) render(); });
+  myCats = {}; myColors = {};
+  if (u) unsubProfile = B.watchProfile(u.uid, p => { myCats = p.cats; myColors = p.colors; if (cur === 'me' && !document.activeElement?.closest('.ed')) render(); });
   $('gate').hidden = !!u; $('app').hidden = !u;
   if (!u) { teams = []; items = {}; return; }
   $('meBtn').innerHTML = u.photo ? '<img alt="" referrerpolicy="no-referrer" src="' + esc(u.photo) + '">' : esc(u.name.slice(0, 1));

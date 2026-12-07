@@ -1,7 +1,7 @@
 /* 같이할일 — 종이 월간 플래너에 색깔 탭을 붙인 느낌.
    흰 바탕, 거의 검은 글씨, 칩 색은 업무(초록)·마감(빨강)·개인(노랑)·기타(회색).
    글꼴 IBM Plex Sans KR. 넓은 화면: 달력 왼쪽, 선택한 날 목록 오른쪽 / 휴대폰: 위아래로 쌓기 */
-:root{color-scheme:light dark;--bg:light-dark(#ffffff,#131517);--ink:light-dark(#16181b,#eef0f2);--soft:light-dark(#6b7076,#9aa0a6);--line:light-dark(#e6e8eb,#2a2e33);--panel:light-dark(#f6f7f8,#1b1e21);--sun:light-dark(#e0464f,#ff6b72);--sat:light-dark(#2f6fdc,#6a9cff);--w:#3fb59a;--d:#e5525f;--p:#f2c84b;--e:light-dark(#dfe1e4,#3a3f45);--pt:#3b2f00;--et:light-dark(#3d4146,#e2e4e7)}
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#131517);--ink:light-dark(#16181b,#eef0f2);--soft:light-dark(#6b7076,#9aa0a6);--line:light-dark(#e6e8eb,#2a2e33);--panel:light-dark(#f6f7f8,#1b1e21);--sun:light-dark(#e0464f,#ff6b72);--sat:light-dark(#2f6fdc,#6a9cff);--w:#3fb59a;--d:#e5525f;--p:#f2c84b;--e:light-dark(#dfe1e4,#3a3f45);--wt:#ffffff;--dt:#ffffff;--pt:#3b2f00;--et:light-dark(#3d4146,#e2e4e7)}
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0;height:100%}
 body{background:var(--bg);color:var(--ink);font:16px/1.5 "IBM Plex Sans KR",system-ui,"Malgun Gothic","Apple SD Gothic Neo",sans-serif;overflow-x:clip;-webkit-tap-highlight-color:transparent}
@@ -60,7 +60,7 @@ h1{font-size:clamp(28px,4vw,40px);line-height:1.05;letter-spacing:-.02em;margin:
 .hname{display:block;font-size:11px;line-height:1.25;color:var(--sun);text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:-2px 0 2px}
 .c.today .n{background:var(--ink);color:var(--bg)!important}
 .chip{display:block;font-size:12px;line-height:1.35;padding:2px 5px;border-radius:4px;white-space:nowrap;overflow:hidden;color:#fff;font-weight:500}
-.chip.w{background:var(--w)}.chip.d{background:var(--d)}.chip.p{background:var(--p);color:var(--pt)}.chip.e{background:var(--e);color:var(--et)}
+.chip.w{background:var(--w);color:var(--wt)}.chip.d{background:var(--d);color:var(--dt)}.chip.p{background:var(--p);color:var(--pt)}.chip.e{background:var(--e);color:var(--et)}
 .chip.x{opacity:.45;text-decoration:line-through}
 .more{font-size:12px;color:var(--soft);padding-left:4px}
 
@@ -88,9 +88,16 @@ input[type=text],input[type=date],select{height:44px;border:1px solid var(--line
 .pen{width:36px;height:36px;border-radius:18px;border:1px solid var(--line);background:var(--bg);color:var(--soft);display:grid;place-items:center;padding:0}
 .pen:hover{color:var(--ink)}
 .pen svg{width:16px;height:16px}
-.catform{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;width:100%}
+.catform{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;width:100%}
+.cb{display:grid;gap:6px}
 .catform .ci{height:44px;padding:0 0 0 12px;border-radius:10px;gap:8px}
-.catform .ci input{position:static;opacity:1;pointer-events:auto;border:0;height:42px;padding:0 8px 0 0;background:none;font-size:16px;width:100%}
+.catform .ci:focus-within{border-color:var(--ink)}
+.catform .ci:has(input:focus-visible){outline:none}
+.catform .ci .dot{width:16px;height:16px;box-shadow:none}
+.catform .ci input{position:static;opacity:1;pointer-events:auto;border:0;height:42px;padding:0 8px 0 0;background:none;font-size:16px;width:100%;outline:none}
+.sw{display:flex;flex-wrap:wrap;gap:6px}
+.sw button{width:30px;height:30px;border-radius:50%;border:2px solid var(--bg);box-shadow:0 0 0 1px var(--line);padding:0}
+.sw button[aria-checked=true]{box-shadow:0 0 0 2px var(--ink)}
 .catform .line,.cnote{grid-column:1/-1}
 .cnote{margin:0;font-size:13px;color:var(--soft)}
 .dot{width:12px;height:12px;border-radius:50%;flex:none}
