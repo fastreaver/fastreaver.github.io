@@ -1,4 +1,4 @@
-/* 같이할일 — 종이 월간 플래너에 색깔 탭을 붙인 느낌.
+/* 완료각 — 종이 월간 플래너에 색깔 탭을 붙인 느낌.
    흰 바탕, 거의 검은 글씨, 칩 색은 업무(초록)·마감(빨강)·개인(노랑)·기타(회색).
    글꼴 IBM Plex Sans KR. 넓은 화면: 달력 왼쪽, 선택한 날 목록 오른쪽 / 휴대폰: 위아래로 쌓기 */
 :root{color-scheme:light dark;--bg:light-dark(#ffffff,#131517);--ink:light-dark(#16181b,#eef0f2);--soft:light-dark(#6b7076,#9aa0a6);--line:light-dark(#e6e8eb,#2a2e33);--panel:light-dark(#f6f7f8,#1b1e21);--sun:light-dark(#e0464f,#ff6b72);--sat:light-dark(#2f6fdc,#6a9cff);--w:#3fb59a;--d:#e5525f;--p:#f2c84b;--e:light-dark(#dfe1e4,#3a3f45);--wt:#ffffff;--dt:#ffffff;--pt:#3b2f00;--et:light-dark(#3d4146,#e2e4e7)}

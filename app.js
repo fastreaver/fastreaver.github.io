@@ -514,7 +514,7 @@ function bind() {
   $('tcCopy').onclick = async () => {
     const link = $('tcLink').textContent, t = teams.find(x => x.id === cur);
     try {
-      if (navigator.share) await navigator.share({ title: '같이할일 초대', text: '"' + (t ? t.name : '') + '" 팀 할 일 목록에 초대합니다.', url: link });
+      if (navigator.share) await navigator.share({ title: '완료각 초대', text: '"' + (t ? t.name : '') + '" 팀 할 일 목록에 초대합니다.', url: link });
       else { await navigator.clipboard.writeText(link); toast('초대 링크를 복사했어요'); }
     } catch { /* 취소 */ }
   };
@@ -547,7 +547,7 @@ function bind() {
   $('pushTest').onclick = async () => {
     try {
       const reg = await navigator.serviceWorker.ready;
-      await reg.showNotification('같이할일', { body: '알림이 이렇게 보여요', icon: 'icons/icon-192.png', badge: 'icons/icon-192.png' });
+      await reg.showNotification('완료각', { body: '알림이 이렇게 보여요', icon: 'icons/icon-192.png', badge: 'icons/icon-192.png' });
     } catch (e) { console.error(e); toast('시험 알림을 띄우지 못했어요'); }
   };
   $('logout').onclick = async () => { $('meDlg').close(); await B.dropPush(); pushState = ''; lsSet('gachi-push', ''); await B.signOut(); };

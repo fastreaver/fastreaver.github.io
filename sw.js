@@ -1,6 +1,6 @@
-// 같이할일 서비스 워커: 앱 화면을 저장해 두고, 인터넷이 없어도 열리게 한다.
+// 완료각 서비스 워커: 앱 화면을 저장해 두고, 인터넷이 없어도 열리게 한다.
 // 앱 파일을 고쳐서 다시 올릴 때는 아래 버전 숫자를 하나 올리세요.
-const VERSION = 'gachi-v5';
+const VERSION = 'gachi-v6';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'holidays.js', 'firebase-config.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => {
@@ -44,7 +44,7 @@ self.addEventListener('push', e => {
   let p = {};
   try { p = e.data ? e.data.json() : {}; } catch { p = { data: { body: e.data ? e.data.text() : '' } }; }
   const d = p.data || p.notification || p;
-  e.waitUntil(self.registration.showNotification(d.title || '같이할일', {
+  e.waitUntil(self.registration.showNotification(d.title || '완료각', {
     body: d.body || '',
     icon: 'icons/icon-192.png',
     badge: 'icons/icon-192.png',

@@ -1,4 +1,4 @@
-# 같이할일 — 개인·팀 할 일 달력 앱
+# 완료각 — 개인·팀 할 일 달력 앱
 
 휴대폰(안드로이드·아이폰)과 컴퓨터에서 같이 쓰는 할 일 앱입니다.
 
@@ -52,7 +52,7 @@ python -m http.server 8080
 ### 2단계. 웹 앱 등록 → 설정값 복사
 
 1. 프로젝트 첫 화면에서 **`</>` (웹)** 아이콘을 누릅니다.
-2. 앱 닉네임(예: `같이할일`)을 넣고 **앱 등록**을 누릅니다. "Firebase 호스팅 설정"은 체크하지 않아도 돼요.
+2. 앱 닉네임(예: `완료각`)을 넣고 **앱 등록**을 누릅니다. "Firebase 호스팅 설정"은 체크하지 않아도 돼요.
 3. 화면에 나오는 `const firebaseConfig = { apiKey: "...", ... }` 의 값들을 `firebase-config.js` 의 같은 자리에 붙여 넣습니다.
 
 > 이 값들은 비밀번호가 아니라서 공개돼도 괜찮아요. 실제로 데이터를 지키는 건 4단계의 보안 규칙입니다.
@@ -143,7 +143,7 @@ Firebase 콘솔 **Authentication → 설정 → 승인된 도메인 → 도메�
 
 1. https://www.pwabuilder.com 에서 내 앱 주소(`https://내아이디.github.io/`)를 넣고 **Start** 를 누릅니다.
 2. **Package For Stores → Android → Generate Package** 를 누릅니다.
-   - Package ID 는 예시처럼 `io.github.내아이디.gachi` 로 둡니다.
+   - Package ID 는 `io.github.내아이디.wanryogak` 로, App name 은 `완료각` 으로 둡니다.
    - **Signing key** 는 "Create new" 그대로 둡니다.
 3. 받은 zip 파일 안에 다음 파일들이 있습니다.
    - `.apk` 파일: 팀원 휴대폰에 설치하는 파일입니다. 카카오톡이나 드라이브로 보내면 돼요.
@@ -177,7 +177,7 @@ Firebase 콘솔 **Authentication → 설정 → 승인된 도메인 → 도메�
 ## 앱을 고친 뒤 다시 올릴 때
 
 1. 고친 파일을 GitHub 저장소에 다시 올립니다 (**Add file → Upload files**, 같은 이름이면 덮어써져요).
-2. `sw.js` 맨 위의 `VERSION = 'gachi-v5'` 숫자를 하나 올려 주세요 (`gachi-v6`). 그래야 이미 설치한 사람들 앱도 새 버전으로 바뀝니다.
+2. `sw.js` 맨 위의 `VERSION = 'gachi-v6'` 숫자를 하나 올려 주세요 (`gachi-v6`). 그래야 이미 설치한 사람들 앱도 새 버전으로 바뀝니다.
 
 ## 무료 사용량
 

@@ -1,6 +1,6 @@
 {
-  "name": "같이할일",
-  "short_name": "같이할일",
+  "name": "완료각",
+  "short_name": "완료각",
   "description": "개인·팀 할 일을 달력으로 관리하는 앱",
   "lang": "ko",
   "start_url": "./",

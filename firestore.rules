@@ -1,5 +1,5 @@
 rules_version = '2';
-// 같이할일 Firestore 보안 규칙
+// 완료각 Firestore 보안 규칙
 // Firebase 콘솔 → Firestore Database → 규칙 탭에 이 파일 내용을 통째로 붙여 넣고 "게시"를 누르세요.
 service cloud.firestore {
   match /databases/{database}/documents {
