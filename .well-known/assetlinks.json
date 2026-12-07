@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "io.github.fastreaver.wanryogak",
+        "sha256_cert_fingerprints": ["EE:4E:9F:E1:00:CA:A5:2E:48:31:23:74:78:B8:57:62:B3:10:8B:66:53:1B:7A:93:81:C2:93:64:AE:92:AE:D9"]
+      }
+    }]
