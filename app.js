@@ -1,0 +1,431 @@
+// 설정 파일은 브라우저가 옛날 것을 붙잡고 있지 않게 매번 새로 읽는다 (오프라인이면 저장본)
+const firebaseConfig = await import('./firebase-config.js?v=' + Date.now())
+  .catch(() => import('./firebase-config.js'))
+  .then(m => m.firebaseConfig)
+  .catch(() => null);
+
+const FB_VER = '10.12.2';
+const DEMO = !firebaseConfig || !firebaseConfig.apiKey;
+const CATS = [{ k: 'w', n: '업무' }, { k: 'd', n: '마감' }, { k: 'p', n: '개인' }, { k: 'e', n: '기타' }];
+const DOW = ['일', '월', '화', '수', '목', '금', '토'];
+const CHECK = '<svg viewBox="0 0 16 16"><path d="M3 8.5l3.2 3L13 4.5" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const pad = n => String(n).padStart(2, '0');
+const ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+const parse = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const catOk = c => CATS.some(x => x.k === c) ? c : 'e';
+const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const lsGet = (k, def) => { try { const v = localStorage.getItem(k); return v == null ? def : JSON.parse(v); } catch { return def; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* 저장 불가 */ } };
+const clean = o => ({ t: String(o.t || '').slice(0, 200), d: String(o.d || ''), c: catOk(o.c), done: !!o.done, at: +o.at || 0, by: o.by || '', byName: o.byName || '' });
+
+/* ───────── 저장소: 체험 모드(이 기기) ───────── */
+function demoBackend() {
+  const KEY = 'gachi-demo-v1';
+  const st = lsGet(KEY, { todos: { me: {} }, teams: {} });
+  const subs = new Set();
+  const save = () => { lsSet(KEY, st); subs.forEach(f => f()); };
+  const me = { uid: 'demo', name: '체험 사용자', email: '이 기기에만 저장돼요', photo: '' };
+  return {
+    demo: true,
+    onUser(cb) { setTimeout(() => cb(me), 0); },
+    async signIn() {}, async signOut() {},
+    watchTeams(uid, cb) {
+      const f = () => cb(Object.entries(st.teams).map(([id, t]) => ({ id, ...t })));
+      subs.add(f); f(); return () => subs.delete(f);
+    },
+    watchTodos(key, cb) {
+      const f = () => cb({ ...(st.todos[key] || {}) }, false);
+      subs.add(f); f(); return () => subs.delete(f);
+    },
+    async putTodo(key, id, o) { (st.todos[key] ||= {})[id] = o; save(); },
+    async delTodo(key, id) { if (st.todos[key]) delete st.todos[key][id]; save(); },
+    async createTeam(name) { const id = 'demo' + newId(); st.teams[id] = { name, owner: 'demo', members: ['demo'], names: { demo: me.name } }; st.todos[id] = {}; save(); return id; },
+    async joinTeam() { throw new Error('demo'); },
+    async renameTeam(id, name) { st.teams[id].name = name; save(); },
+    async leaveTeam(id) { delete st.teams[id]; delete st.todos[id]; save(); }
+  };
+}
+
+/* ───────── 저장소: Firebase ───────── */
+async function firebaseBackend() {
+  const base = `https://www.gstatic.com/firebasejs/${FB_VER}/`;
+  const [{ initializeApp }, A, F] = await Promise.all([
+    import(base + 'firebase-app.js'), import(base + 'firebase-auth.js'), import(base + 'firebase-firestore.js')
+  ]);
+  const app = initializeApp(firebaseConfig);
+  const auth = A.getAuth(app);
+  let db;
+  try { db = F.initializeFirestore(app, { localCache: F.persistentLocalCache({ tabManager: F.persistentMultipleTabManager() }) }); }
+  catch { db = F.getFirestore(app); }
+  let me = null;
+  const col = key => key === 'me' ? F.collection(db, 'users', me.uid, 'todos') : F.collection(db, 'teams', key, 'todos');
+  A.getRedirectResult(auth).catch(() => {});
+  return {
+    demo: false,
+    onUser(cb) {
+      A.onAuthStateChanged(auth, u => {
+        me = u ? { uid: u.uid, name: u.displayName || (u.email || '').split('@')[0] || '사용자', email: u.email || '', photo: u.photoURL || '' } : null;
+        cb(me);
+      });
+    },
+    async signIn() {
+      const p = new A.GoogleAuthProvider();
+      p.setCustomParameters({ prompt: 'select_account' });
+      try { await A.signInWithPopup(auth, p); }
+      catch (e) {
+        if (['auth/popup-blocked', 'auth/operation-not-supported-in-this-environment', 'auth/cancelled-popup-request'].includes(e.code)) await A.signInWithRedirect(auth, p);
+        else throw e;
+      }
+    },
+    signOut() { return A.signOut(auth); },
+    watchTeams(uid, cb, err) {
+      const q = F.query(F.collection(db, 'teams'), F.where('members', 'array-contains', uid));
+      return F.onSnapshot(q, s => cb(s.docs.map(d => ({ id: d.id, ...d.data() }))), err);
+    },
+    watchTodos(key, cb, err) {
+      return F.onSnapshot(col(key), { includeMetadataChanges: true }, s => {
+        const m = {};
+        s.docs.forEach(d => { m[d.id] = d.data(); });
+        cb(m, s.metadata.fromCache);
+      }, err);
+    },
+    putTodo(key, id, o) { return F.setDoc(F.doc(col(key), id), o); },
+    delTodo(key, id) { return F.deleteDoc(F.doc(col(key), id)); },
+    async createTeam(name) {
+      const ref = F.doc(F.collection(db, 'teams'));
+      await F.setDoc(ref, { name, owner: me.uid, members: [me.uid], names: { [me.uid]: me.name }, createdAt: Date.now() });
+      return ref.id;
+    },
+    async joinTeam(id) {
+      const ref = F.doc(db, 'teams', id);
+      const s = await F.getDoc(ref);
+      if (!s.exists()) { const e = new Error('없는 코드'); e.code = 'not-found'; throw e; }
+      if ((s.data().members || []).includes(me.uid)) return s.data().name;
+      await F.updateDoc(ref, { members: F.arrayUnion(me.uid), ['names.' + me.uid]: me.name });
+      return s.data().name;
+    },
+    renameTeam(id, name) { return F.updateDoc(F.doc(db, 'teams', id), { name }); },
+    async leaveTeam(id, isLast, todoIds) {
+      const ref = F.doc(db, 'teams', id);
+      if (isLast) {
+        // 마지막 팀원이 나가면 팀과 할 일을 모두 지운다 (한 번에 최대 450개씩)
+        const ids = [...todoIds];
+        while (ids.length > 449) {
+          const b = F.writeBatch(db);
+          ids.splice(0, 449).forEach(t => b.delete(F.doc(col(id), t)));
+          await b.commit();
+        }
+        const b = F.writeBatch(db);
+        ids.forEach(t => b.delete(F.doc(col(id), t)));
+        b.delete(ref);
+        await b.commit();
+      } else {
+        await F.updateDoc(ref, { members: F.arrayRemove(me.uid), ['names.' + me.uid]: F.deleteField() });
+      }
+    }
+  };
+}
+
+/* ───────── 화면 상태 ───────── */
+let B = null, user = null;
+let teams = [], cur = lsGet('gachi-cur', 'me');
+let items = {}, unsubTodos = null, unsubTeams = null, fromCache = true;
+let todayS = ymd(new Date()), sel = todayS;
+let view = new Date(); view.setDate(1);
+let cat = 'w', editing = null, lastDel = null, toastT = 0, deferredInstall = null;
+const pendingJoin = (new URLSearchParams(location.search).get('join') || '').trim();
+
+function status(cls, txt) { const s = $('st'); s.className = 'status ' + cls; s.innerHTML = '<b></b>' + esc(txt); }
+function refreshStatus() {
+  if (B.demo) return status('off', '체험 모드 · 이 기기에만 저장돼요');
+  if (!navigator.onLine) return status('off', '오프라인 · 연결되면 자동으로 올라가요');
+  if (fromCache) return status('', '동기화하는 중…');
+  const t = teams.find(x => x.id === cur);
+  status('ok', t ? '동기화됨 · 팀원 ' + (t.members || []).length + '명이 같이 보는 목록' : '동기화됨 · 나만 보는 목록');
+}
+function toast(msg, undo) {
+  $('tm').textContent = msg;
+  $('undo').hidden = !undo;
+  $('toast').classList.toggle('plain', !undo);
+  $('toast').classList.add('on');
+  clearTimeout(toastT); toastT = setTimeout(() => $('toast').classList.remove('on'), 5000);
+}
+function fail(e) {
+  console.error(e);
+  const c = e && e.code || '';
+  if (c.includes('permission')) toast('권한이 없어요. 팀에서 빠졌는지 확인해 주세요.');
+  else if (c.includes('quota') || c.includes('resource-exhausted')) toast('무료 사용량을 넘었어요. 내일 다시 시도해 주세요.');
+  else toast('저장하지 못했어요. 잠시 후 다시 시도해 주세요.');
+}
+
+/* ───────── 목록 / 구독 ───────── */
+function renderLists() {
+  const btns = [{ id: 'me', name: '내 할 일' }, ...teams.slice().sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0))];
+  $('lists').innerHTML = btns.map(b => '<button class="lb' + (b.id === cur ? ' on' : '') + '" data-list="' + esc(b.id) + '">' + esc(b.name) + '</button>').join('') +
+    '<button class="lb add" data-list="+">+ 팀</button>';
+  $('teamBtn').hidden = cur === 'me';
+}
+function pick(id) {
+  if (id !== 'me' && !teams.some(t => t.id === id)) id = 'me';
+  if (id === cur && unsubTodos) return;
+  cur = id; lsSet('gachi-cur', cur);
+  if (unsubTodos) unsubTodos();
+  items = {}; editing = null; fromCache = true;
+  renderLists(); render(); refreshStatus();
+  unsubTodos = B.watchTodos(cur, (m, cache) => {
+    const next = {};
+    for (const [k, v] of Object.entries(m)) if (v && typeof v.t === 'string' && /^\d{4}-\d\d-\d\d$/.test(v.d || '')) next[k] = clean(v);
+    items = next; fromCache = cache;
+    if (editing && !items[editing]) editing = null;
+    refreshStatus();
+    if (!document.activeElement || !document.activeElement.closest('.ed')) render();
+  }, e => { fail(e); status('', '목록을 불러오지 못했어요'); });
+}
+
+async function put(id, o) {
+  items[id] = o; render();
+  try { await B.putTodo(cur, id, o); } catch (e) { fail(e); }
+}
+async function del(id) {
+  delete items[id]; render();
+  try { await B.delTodo(cur, id); } catch (e) { fail(e); }
+}
+
+/* ───────── 달력 / 하루 목록 ───────── */
+const sorted = list => list.sort((a, b) => (a.done - b.done) || (a.at - b.at));
+const onDay = s => sorted(Object.entries(items).filter(([, o]) => o.d === s).map(([id, o]) => ({ id, ...o })));
+
+function renderCal() {
+  const y = view.getFullYear(), m = view.getMonth();
+  $('ttl').textContent = y + '년 ' + (m + 1) + '월';
+  const first = new Date(y, m, 1).getDay();
+  const cells = Math.ceil((first + new Date(y, m + 1, 0).getDate()) / 7) * 7;
+  const byDay = {};
+  for (const o of Object.values(items)) (byDay[o.d] ||= []).push(o);
+  const max = window.innerWidth < 600 ? 3 : 4;
+  let h = '';
+  for (let i = 0; i < cells; i++) {
+    const d = new Date(y, m, 1 - first + i), s = ymd(d), list = sorted(byDay[s] || []);
+    const cls = ['c', d.getMonth() !== m && 'out', d.getDay() === 0 && 'sun', d.getDay() === 6 && 'sat', s === todayS && 'today', s === sel && 'sel'].filter(Boolean).join(' ');
+    h += '<button class="' + cls + '" data-d="' + s + '" aria-label="' + (d.getMonth() + 1) + '월 ' + d.getDate() + '일, 할 일 ' + list.length + '개"><span class="n">' + d.getDate() + '</span>' +
+      list.slice(0, max).map(o => '<span class="chip ' + o.c + (o.done ? ' x' : '') + '">' + esc(o.t) + '</span>').join('') +
+      (list.length > max ? '<span class="more">+' + (list.length - max) + '</span>' : '') + '</button>';
+  }
+  $('grid').innerHTML = h;
+}
+
+function itemRow(o, overdue) {
+  if (editing === o.id) {
+    return '<li class="it"><form class="ed" data-ed="' + esc(o.id) + '"><input type="text" id="et" maxlength="200" value="' + esc(o.t) + '" aria-label="할 일 고치기">' +
+      '<div class="row"><input type="date" id="edt" value="' + esc(o.d) + '" aria-label="날짜"><select id="ec" aria-label="분류">' +
+      CATS.map(c => '<option value="' + c.k + '"' + (c.k === o.c ? ' selected' : '') + '>' + c.n + '</option>').join('') +
+      '</select></div><button class="go" type="submit">저장</button></form></li>';
+  }
+  const who = cur !== 'me' && o.byName ? '<small>' + esc(o.byName) + '</small>' : '';
+  return '<li class="it' + (o.done ? ' done' : '') + '"><button class="ck" data-ck="' + esc(o.id) + '" aria-label="' + (o.done ? '완료 취소' : '완료') + '">' + CHECK + '</button>' +
+    '<span class="dot ' + o.c + '" title="' + CATS.find(x => x.k === o.c).n + '"></span>' +
+    '<button class="tx" data-tx="' + esc(o.id) + '"><span>' + esc(o.t) + '</span>' + who + '</button>' +
+    (overdue ? '<span class="when">' + esc(o.d.slice(5).replace('-', '/')) + '</span><button class="mv" data-mv="' + esc(o.id) + '">오늘로</button>' : '') +
+    '<button class="ic" data-del="' + esc(o.id) + '" aria-label="삭제">×</button></li>';
+}
+
+function renderDay() {
+  const d = parse(sel);
+  $('dh').textContent = (d.getMonth() + 1) + '월 ' + d.getDate() + '일 ' + DOW[d.getDay()] + '요일' + (sel === todayS ? ' · 오늘' : '');
+  const list = onDay(sel), doneN = list.filter(o => o.done).length;
+  $('ds').textContent = list.length ? '할 일 ' + list.length + '개 중 ' + doneN + '개 끝냄' : '';
+  $('nd').value = sel;
+  $('list').innerHTML = list.length ? list.map(o => itemRow(o, false)).join('') : '<li class="empty">이 날은 할 일이 없어요. 위에서 추가해 보세요.</li>';
+  const over = Object.entries(items).filter(([, o]) => !o.done && o.d < todayS).map(([id, o]) => ({ id, ...o })).sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : a.at - b.at);
+  $('over').innerHTML = over.length ? '<h3>지난 날짜의 못 끝낸 일 ' + over.length + '개</h3><ul>' + over.map(o => itemRow(o, true)).join('') + '</ul>' : '';
+  const e = $('et');
+  if (e && !(document.activeElement && document.activeElement.closest('.ed'))) { e.focus(); e.select(); }
+}
+function renderCats() {
+  $('cats').innerHTML = CATS.map(c => '<label><input type="radio" name="cat" value="' + c.k + '"' + (c.k === cat ? ' checked' : '') + '><span class="dot ' + c.k + '"></span>' + c.n + '</label>').join('');
+}
+function render() { renderCal(); renderDay(); }
+
+/* ───────── 팀 시트 ───────── */
+const inviteLink = id => location.origin + location.pathname + '?join=' + encodeURIComponent(id);
+function openTeam(mode) {
+  $('teamErr').textContent = '';
+  const t = mode === 'cur' ? teams.find(x => x.id === cur) : null;
+  $('teamCur').hidden = !t; $('teamNew').hidden = !!t;
+  if (t) {
+    $('tcName').textContent = t.name;
+    $('tcLink').textContent = B.demo ? '체험 모드에서는 초대할 수 없어요' : inviteLink(t.id);
+    $('tcCopy').hidden = B.demo;
+    $('tcCopy').textContent = navigator.share ? '공유' : '복사';
+    $('tcNew').value = t.name;
+    const names = t.names || {};
+    $('tcMembers').innerHTML = (t.members || []).map(u => '<div>' + esc(names[u] || '이름 없음') + (u === user.uid ? ' <span>(나)</span>' : '') + (u === t.owner ? ' <span>· 만든 사람</span>' : '') + '</div>').join('');
+    $('tcLeave').textContent = (t.members || []).length <= 1 ? '팀 지우기 (할 일도 모두 지워져요)' : '이 팀에서 나가기';
+  }
+  $('tnCode').disabled = B.demo;
+  $('tnCode').placeholder = B.demo ? '체험 모드에서는 쓸 수 없어요' : '초대 코드 또는 링크';
+  $('teamDlg').showModal();
+}
+async function doJoin(raw) {
+  const m = String(raw).match(/join=([A-Za-z0-9_-]+)/);
+  const id = (m ? m[1] : raw).trim();
+  if (!/^[A-Za-z0-9_-]{6,64}$/.test(id)) throw Object.assign(new Error('bad'), { code: 'bad-code' });
+  const name = await B.joinTeam(id);
+  toast('"' + name + '" 팀에 들어왔어요');
+  setTimeout(() => pick(id), 300);
+}
+function joinErr(e) {
+  return e.code === 'bad-code' || e.code === 'not-found' ? '초대 코드를 찾을 수 없어요. 링크 전체를 다시 붙여 넣어 보세요.' : '들어가지 못했어요. 잠시 후 다시 시도해 주세요.';
+}
+
+/* ───────── 이벤트 ───────── */
+function bind() {
+  $('login').onclick = async () => {
+    $('loginErr').textContent = '';
+    try { await B.signIn(); }
+    catch (e) { if (e.code !== 'auth/popup-closed-by-user') $('loginErr').textContent = '로그인하지 못했어요 (' + (e.code || e.message) + ')'; }
+  };
+  $('lists').addEventListener('click', e => {
+    const b = e.target.closest('[data-list]'); if (!b) return;
+    if (b.dataset.list === '+') openTeam('new'); else pick(b.dataset.list);
+  });
+  $('grid').addEventListener('click', e => {
+    const b = e.target.closest('[data-d]'); if (!b) return;
+    sel = b.dataset.d; editing = null;
+    const d = parse(sel);
+    if (d.getMonth() !== view.getMonth() || d.getFullYear() !== view.getFullYear()) view = new Date(d.getFullYear(), d.getMonth(), 1);
+    render();
+    if (window.innerWidth < 900) $('day').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+  $('prev').onclick = () => { view = new Date(view.getFullYear(), view.getMonth() - 1, 1); renderCal(); };
+  $('next').onclick = () => { view = new Date(view.getFullYear(), view.getMonth() + 1, 1); renderCal(); };
+  $('today').onclick = () => { todayS = ymd(new Date()); sel = todayS; view = new Date(); view.setDate(1); editing = null; render(); };
+  $('teamBtn').onclick = () => openTeam('cur');
+  $('cats').addEventListener('change', e => { cat = e.target.value; });
+  $('add').addEventListener('submit', e => {
+    e.preventDefault();
+    const t = $('nt').value.trim(); if (!t) return;
+    const o = { t: t.slice(0, 200), d: $('nd').value || sel, c: cat, done: false, at: Date.now() };
+    if (cur !== 'me') { o.by = user.uid; o.byName = user.name; }
+    put(newId(), o);
+    $('nt').value = ''; $('nt').focus();
+  });
+  document.addEventListener('click', e => {
+    const t = e.target.closest('[data-ck],[data-tx],[data-del],[data-mv]'); if (!t) return;
+    const id = t.dataset.ck || t.dataset.tx || t.dataset.del || t.dataset.mv, o = items[id]; if (!o) return;
+    if (t.dataset.ck) put(id, { ...o, done: !o.done });
+    else if (t.dataset.tx) { editing = id; renderDay(); }
+    else if (t.dataset.mv) put(id, { ...o, d: todayS });
+    else { lastDel = { key: cur, id, o }; del(id); toast('"' + (o.t.length > 14 ? o.t.slice(0, 14) + '…' : o.t) + '" 삭제함', true); }
+  });
+  document.addEventListener('submit', e => {
+    const f = e.target.closest('[data-ed]'); if (!f) return;
+    e.preventDefault();
+    const id = f.dataset.ed, o = items[id]; editing = null;
+    if (!o) return renderDay();
+    const t = $('et').value.trim(), d = $('edt').value || o.d, c = catOk($('ec').value);
+    if (!t) { lastDel = { key: cur, id, o }; del(id); toast('삭제함', true); return; }
+    if (t !== o.t || d !== o.d || c !== o.c) put(id, { ...o, t: t.slice(0, 200), d, c }); else renderDay();
+  });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && editing) { editing = null; renderDay(); } });
+  $('undo').onclick = () => {
+    if (lastDel && lastDel.key === cur) put(lastDel.id, lastDel.o);
+    lastDel = null; $('toast').classList.remove('on');
+  };
+
+  // 팀 시트
+  $('teamClose').onclick = () => $('teamDlg').close();
+  $('tnCreate').addEventListener('submit', async e => {
+    e.preventDefault();
+    const n = $('tnName').value.trim(); if (!n) return;
+    try { const id = await B.createTeam(n.slice(0, 30)); $('tnName').value = ''; $('teamDlg').close(); toast('"' + n + '" 팀을 만들었어요. 팀 설정에서 초대 링크를 보내세요.'); setTimeout(() => pick(id), 300); }
+    catch (err) { console.error(err); $('teamErr').textContent = '팀을 만들지 못했어요.'; }
+  });
+  $('tnJoin').addEventListener('submit', async e => {
+    e.preventDefault();
+    try { await doJoin($('tnCode').value); $('tnCode').value = ''; $('teamDlg').close(); }
+    catch (err) { console.error(err); $('teamErr').textContent = joinErr(err); }
+  });
+  $('tcCopy').onclick = async () => {
+    const link = $('tcLink').textContent, t = teams.find(x => x.id === cur);
+    try {
+      if (navigator.share) await navigator.share({ title: '같이할일 초대', text: '"' + (t ? t.name : '') + '" 팀 할 일 목록에 초대합니다.', url: link });
+      else { await navigator.clipboard.writeText(link); toast('초대 링크를 복사했어요'); }
+    } catch { /* 취소 */ }
+  };
+  $('tcRename').addEventListener('submit', async e => {
+    e.preventDefault();
+    const n = $('tcNew').value.trim(); if (!n) return;
+    try { await B.renameTeam(cur, n.slice(0, 30)); $('tcName').textContent = n; toast('팀 이름을 바꿨어요'); }
+    catch (err) { console.error(err); $('teamErr').textContent = '이름을 바꾸지 못했어요.'; }
+  });
+  $('tcLeave').onclick = async () => {
+    const t = teams.find(x => x.id === cur); if (!t) return;
+    const last = (t.members || []).length <= 1;
+    if (!confirm(last ? '"' + t.name + '" 팀과 할 일을 모두 지울까요? 되돌릴 수 없어요.' : '"' + t.name + '" 팀에서 나갈까요? 다시 들어오려면 초대 링크가 필요해요.')) return;
+    try { await B.leaveTeam(t.id, last, Object.keys(items)); $('teamDlg').close(); pick('me'); toast(last ? '팀을 지웠어요' : '팀에서 나왔어요'); }
+    catch (err) { console.error(err); $('teamErr').textContent = '처리하지 못했어요. 잠시 후 다시 시도해 주세요.'; }
+  };
+
+  // 내 계정
+  $('meBtn').onclick = () => { $('meName').textContent = user.name; $('meMail').textContent = user.email; $('installBox').hidden = !deferredInstall; $('meDlg').showModal(); };
+  $('meClose').onclick = () => $('meDlg').close();
+  $('logout').onclick = async () => { $('meDlg').close(); await B.signOut(); };
+  $('installBtn').onclick = async () => { if (!deferredInstall) return; deferredInstall.prompt(); await deferredInstall.userChoice; deferredInstall = null; $('meDlg').close(); };
+  window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferredInstall = e; });
+
+  window.addEventListener('online', refreshStatus);
+  window.addEventListener('offline', refreshStatus);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && ymd(new Date()) !== todayS) { todayS = ymd(new Date()); render(); } });
+  let narrow = window.innerWidth < 600;
+  const ro = new ResizeObserver(() => { if ((window.innerWidth < 600) !== narrow) { narrow = !narrow; renderCal(); } });
+  ro.observe(document.body);
+}
+
+/* ───────── 로그인 상태 ───────── */
+function onUser(u) {
+  user = u;
+  if (unsubTodos) { unsubTodos(); unsubTodos = null; }
+  if (unsubTeams) { unsubTeams(); unsubTeams = null; }
+  $('gate').hidden = !!u; $('app').hidden = !u;
+  if (!u) { teams = []; items = {}; return; }
+  $('meBtn').innerHTML = u.photo ? '<img alt="" referrerpolicy="no-referrer" src="' + esc(u.photo) + '">' : esc(u.name.slice(0, 1));
+  let first = true;
+  unsubTeams = B.watchTeams(u.uid, list => {
+    teams = list;
+    if (first) {
+      first = false;
+      pick(cur);
+      if (pendingJoin && !B.demo) {
+        history.replaceState(null, '', location.pathname);
+        doJoin(pendingJoin).catch(e => { console.error(e); toast(joinErr(e)); });
+      }
+    } else if (cur !== 'me' && !teams.some(t => t.id === cur)) { pick('me'); toast('그 팀 목록에서 빠졌어요'); }
+    else { renderLists(); refreshStatus(); }
+  }, e => { console.error(e); if (first) { first = false; pick('me'); } });
+}
+
+async function start() {
+  // 팀 설정 버튼은 HTML 대신 여기서 만든다 (nav 맨 앞)
+  const tb = document.createElement('button');
+  tb.id = 'teamBtn'; tb.textContent = '팀 설정'; tb.hidden = true;
+  document.querySelector('.nav').prepend(tb);
+  renderCats();
+  try { B = DEMO ? demoBackend() : await firebaseBackend(); }
+  catch (e) {
+    console.error(e);
+    $('gate').hidden = false;
+    $('login').disabled = true;
+    $('loginErr').textContent = '서버에 연결하지 못했어요. 인터넷 연결을 확인하고 다시 열어 주세요.';
+    return;
+  }
+  bind();
+  B.onUser(onUser);
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
+}
+start();

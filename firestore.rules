@@ -1,0 +1,71 @@
+rules_version = '2';
+// 같이할일 Firestore 보안 규칙
+// Firebase 콘솔 → Firestore Database → 규칙 탭에 이 파일 내용을 통째로 붙여 넣고 "게시"를 누르세요.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function uid() { return request.auth.uid; }
+
+    // 할 일 한 건의 모양 검사
+    function validTodo(d) {
+      return d.t is string && d.t.size() > 0 && d.t.size() <= 200
+        && d.d is string && d.d.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && d.c in ['w', 'd', 'p', 'e']
+        && d.done is bool
+        && d.at is number;
+    }
+
+    // ── 개인 목록: 본인만 읽고 쓴다 ──
+    match /users/{userId}/todos/{todoId} {
+      allow read, delete: if signedIn() && uid() == userId;
+      allow create, update: if signedIn() && uid() == userId && validTodo(request.resource.data);
+    }
+
+    // ── 팀 ──
+    match /teams/{teamId} {
+      function isMember() { return signedIn() && uid() in resource.data.members; }
+      function onlyChanged(keys) { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys); }
+      function namesOnlyMine() { return request.resource.data.names.diff(resource.data.names).affectedKeys().hasOnly([uid()]); }
+
+      // 초대 코드(팀 id)를 아는 로그인 사용자는 팀 정보를 한 건 열어 볼 수 있다 (들어가기 전 확인용)
+      allow get: if signedIn();
+      // 목록 조회는 내가 속한 팀만
+      allow list: if signedIn() && uid() in resource.data.members;
+
+      // 만들기: 만든 사람 혼자인 팀으로
+      allow create: if signedIn()
+        && request.resource.data.owner == uid()
+        && request.resource.data.members == [uid()]
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 30
+        && request.resource.data.names.keys().hasOnly([uid()]);
+
+      allow update: if signedIn() && (
+        // 팀원: 이름만 바꾸기
+        (isMember() && onlyChanged(['name'])
+          && request.resource.data.name is string
+          && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 30)
+        // 초대받은 사람: 자기 자신만 팀원 목록 끝에 추가
+        || (!(uid() in resource.data.members) && onlyChanged(['members', 'names'])
+          && request.resource.data.members == resource.data.members.concat([uid()])
+          && namesOnlyMine())
+        // 팀원: 자기 자신만 팀원 목록에서 빼기(나가기)
+        || (isMember() && onlyChanged(['members', 'names'])
+          && request.resource.data.members == resource.data.members.removeAll([uid()])
+          && namesOnlyMine())
+      );
+
+      // 지우기: 마지막 남은 팀원만
+      allow delete: if isMember() && resource.data.members.size() == 1;
+
+      // 팀 할 일: 팀원만 읽고 쓴다
+      match /todos/{todoId} {
+        function member() { return signedIn() && uid() in get(/databases/$(database)/documents/teams/$(teamId)).data.members; }
+        allow read, delete: if member();
+        allow create: if member() && validTodo(request.resource.data) && request.resource.data.by == uid();
+        allow update: if member() && validTodo(request.resource.data) && request.resource.data.by == resource.data.by;
+      }
+    }
+  }
+}

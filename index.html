@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#16181b">
+<meta name="description" content="개인·팀 할 일을 달력으로 관리하는 앱">
+<title>같이할일</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<!-- 로그인 화면 -->
+<div class="gate" id="gate" hidden>
+  <div class="box">
+    <div class="mini" aria-hidden="true"><span></span><span class="w"></span><span></span><span class="d"></span><span></span><span class="p"></span><span></span><span class="w"></span><span></span><span></span><span class="w"></span><span class="d"></span><span></span><span></span></div>
+    <h1>같이할일</h1>
+    <p>내 할 일과 팀 할 일을 한 달력에서. 휴대폰과 컴퓨터에서 같은 목록이 보여요.</p>
+    <button class="gbtn" id="login"><svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>Google 계정으로 시작</button>
+    <div class="err" id="loginErr" role="alert"></div>
+  </div>
+</div>
+
+<!-- 앱 화면 -->
+<div class="wrap" id="app" hidden>
+  <div class="top">
+    <nav class="lists" id="lists" aria-label="목록 선택"></nav>
+    <button class="me" id="meBtn" aria-label="내 계정"></button>
+  </div>
+  <header>
+    <h1 id="ttl">달력</h1>
+    <div class="nav">
+      <button id="prev" aria-label="이전 달">‹</button>
+      <button id="today">오늘</button>
+      <button id="next" aria-label="다음 달">›</button>
+    </div>
+    <p class="status" id="st"><b></b>불러오는 중…</p>
+  </header>
+  <div class="main">
+    <section class="cal" aria-label="달력">
+      <div class="wk"><span>일</span><span>월</span><span>화</span><span>수</span><span>목</span><span>금</span><span>토</span></div>
+      <div class="grid" id="grid"></div>
+    </section>
+    <section class="day" id="day" aria-live="polite">
+      <h2 id="dh"></h2>
+      <p class="sub" id="ds"></p>
+      <form class="add" id="add">
+        <input type="text" id="nt" placeholder="할 일 입력" autocomplete="off" aria-label="새 할 일" maxlength="200">
+        <input type="date" id="nd" class="dt" aria-label="날짜">
+        <button class="go" type="submit">추가</button>
+      </form>
+      <div class="cats" id="cats" role="radiogroup" aria-label="분류"></div>
+      <ul id="list"></ul>
+      <div id="over"></div>
+    </section>
+  </div>
+</div>
+
+<!-- 팀 관리 시트 -->
+<dialog id="teamDlg">
+  <div class="sheet">
+    <div id="teamCur" hidden>
+      <h2 id="tcName"></h2>
+      <p>아래 초대 링크나 코드를 팀원에게 보내면, 팀원이 로그인한 뒤 이 목록에 들어올 수 있어요.</p>
+      <h4>초대 링크</h4>
+      <div class="line"><div class="code" id="tcLink"></div><button class="ghost" id="tcCopy">복사</button></div>
+      <section>
+        <h4>팀원</h4>
+        <div class="members" id="tcMembers"></div>
+      </section>
+      <section id="tcOwner">
+        <h4>팀 이름 바꾸기</h4>
+        <form class="line" id="tcRename"><input type="text" id="tcNew" maxlength="30" aria-label="새 팀 이름"><button class="ghost" type="submit">바꾸기</button></form>
+      </section>
+      <section>
+        <button class="ghost danger" id="tcLeave">이 팀에서 나가기</button>
+      </section>
+    </div>
+    <div id="teamNew">
+      <h2>팀 목록</h2>
+      <p>팀을 만들면 팀원끼리 같은 달력과 할 일을 함께 보고 고칠 수 있어요.</p>
+      <h4>새 팀 만들기</h4>
+      <form class="line" id="tnCreate"><input type="text" id="tnName" placeholder="예: 정리팀" maxlength="30" aria-label="팀 이름"><button class="go" type="submit">만들기</button></form>
+      <section>
+        <h4>초대 코드로 들어가기</h4>
+        <form class="line" id="tnJoin"><input type="text" id="tnCode" placeholder="초대 코드 또는 링크" aria-label="초대 코드"><button class="ghost" type="submit">들어가기</button></form>
+      </section>
+    </div>
+    <div class="err" id="teamErr" role="alert"></div>
+    <div class="close"><button class="ghost" value="close" id="teamClose">닫기</button></div>
+  </div>
+</dialog>
+
+<!-- 내 계정 시트 -->
+<dialog id="meDlg">
+  <div class="sheet">
+    <h2 id="meName"></h2>
+    <p id="meMail"></p>
+    <section id="installBox" hidden>
+      <h4>앱으로 설치</h4>
+      <p>홈 화면이나 바탕화면에 아이콘으로 둘 수 있어요.</p>
+      <button class="go" id="installBtn">설치하기</button>
+    </section>
+    <section>
+      <button class="ghost" id="logout">로그아웃</button>
+    </section>
+    <div class="close"><button class="ghost" id="meClose">닫기</button></div>
+  </div>
+</dialog>
+
+<div class="toast" id="toast" role="status"><span id="tm"></span><button id="undo">되돌리기</button></div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
