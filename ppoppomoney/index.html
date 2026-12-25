@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#141A2B">
+<meta name="description" content="혼자 또는 함께 쓰는 동기화 가계부">
+<title>뽀뽀머니</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<!-- 로그인 화면 -->
+<div class="gate" id="gate" hidden>
+  <div class="card">
+    <img src="icons/icon-192.png" alt="" width="64" height="64">
+    <h1>뽀뽀머니</h1>
+    <p>휴대폰과 컴퓨터에서 같은 가계부를 써요. 가족과 함께 쓸 수도 있어요.</p>
+    <button class="btn-primary" id="login">Google 계정으로 시작</button>
+    <div class="err" id="loginErr" role="alert"></div>
+  </div>
+</div>
+
+<div id="app" hidden>
+  <div class="app-container">
+    <header class="app-header">
+      <div class="header-top">
+        <h1 class="app-title">
+          <svg class="logo" width="38" height="26" viewBox="0 0 38 26" fill="none" aria-hidden="true"><circle cx="13" cy="13" r="11.5" stroke="#D9BC82" stroke-width="1.6"/><circle cx="25" cy="13" r="11.5" stroke="#D9BC82" stroke-width="1.6"/><path d="M19 17.6C16.2 15.6 15 14 15 12.3C15 10.9 16 10 17.1 10C17.9 10 18.6 10.4 19 11.2C19.4 10.4 20.1 10 20.9 10C22 10 23 10.9 23 12.3C23 14 21.8 15.6 19 17.6Z" fill="#D9BC82"/></svg>
+          <span>뽀뽀머니</span>
+        </h1>
+        <div class="date-selectors">
+          <select id="selBook" class="header-select" aria-label="가계부 선택" hidden></select>
+          <select id="selYear" class="header-select" aria-label="연도 선택"></select>
+        </div>
+      </div>
+      <div id="monthPills" class="month-pills"></div>
+      <p class="status" id="st" role="status"></p>
+    </header>
+
+    <!-- 상단 월별 요약 카드 (입력/통계 탭에서만 표시) -->
+    <section id="monthlySummaryCards" class="summary-grid">
+      <div class="summary-card income">
+        <div id="lblSumIncome" class="summary-label">1월 수입</div>
+        <div id="valSumIncome" class="summary-value">0원</div>
+      </div>
+      <div class="summary-card expense">
+        <div id="lblSumExpense" class="summary-label">1월 지출</div>
+        <div id="valSumExpense" class="summary-value">0원</div>
+      </div>
+      <div class="summary-card balance">
+        <div id="lblSumBalance" class="summary-label">1월 잔액</div>
+        <div id="valSumBalance" class="summary-value">0원</div>
+      </div>
+    </section>
+
+    <!-- 탭 1: 입력 -->
+    <section id="tab-input" class="tab-panel active">
+      <div class="card">
+        <div class="card-header">
+          <h2 id="formHeading" class="card-title">새 내역 입력</h2>
+        </div>
+
+        <div class="type-toggle">
+          <button type="button" id="btnTypeExpense" class="type-btn active-expense">지출</button>
+          <button type="button" id="btnTypeIncome" class="type-btn">수입</button>
+        </div>
+
+        <form id="txForm">
+<div class="form-group amount-group">
+              <label for="inpAmount" class="form-label">금액 (원)</label>
+              <input type="text" inputmode="numeric" autocomplete="off" id="inpAmount" class="form-control" placeholder="0" required />
+            </div>
+<div class="form-group">
+            <label for="inpDesc" class="form-label">내역</label>
+            <input type="text" id="inpDesc" class="form-control" placeholder="예: 마트 장보기, 월급" maxlength="100" autocomplete="off" required />
+          </div>
+<div class="form-grid">
+<div class="form-group">
+              <label for="inpCategory" class="form-label">분류</label>
+              <select id="inpCategory" class="form-control" required></select>
+            </div>
+<div class="form-group">
+              <label for="inpPayment" class="form-label">결제수단</label>
+              <select id="inpPayment" class="form-control" required></select>
+            </div>
+</div>
+<!-- 신용카드 할부 선택 영역 (지출 + 신용카드 + 신규 입력 시만 표시) -->
+          <div id="installmentBox" class="installment-box">
+            <label for="inpInstallment" class="form-label" style="color: #5B21B6;">할부 설정 (자동 분할 입력)</label>
+            <select id="inpInstallment" class="form-control">
+              <option value="1">일시불</option>
+              <option value="2">2개월</option>
+              <option value="3">3개월</option>
+              <option value="4">4개월</option>
+              <option value="5">5개월</option>
+              <option value="6">6개월</option>
+              <option value="7">7개월</option>
+              <option value="8">8개월</option>
+              <option value="9">9개월</option>
+              <option value="10">10개월</option>
+              <option value="11">11개월</option>
+              <option value="12">12개월</option>
+              <option value="18">18개월</option>
+              <option value="24">24개월</option>
+            </select>
+            <div id="installmentPreview" class="installment-preview">일시불로 1건 저장됩니다.</div>
+          </div>
+<div class="form-grid">
+<div class="form-group">
+              <label for="inpDate" class="form-label">날짜</label>
+              <input type="date" id="inpDate" class="form-control" required />
+            </div>
+<div class="form-group">
+            <label for="inpMemo" class="form-label">비고 (선택)</label>
+            <input type="text" id="inpMemo" class="form-control" placeholder="메모를 남겨두세요" maxlength="200" autocomplete="off" />
+          </div>
+</div>
+<div class="form-actions">
+            <button type="submit" id="btnSubmitTx" class="btn-primary">내역 추가하기</button>
+            <button type="button" id="btnCancelEdit" class="btn-cancel-edit">취소</button>
+          </div>
+</form>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2 id="listTitle" class="card-title"></h2>
+          <span id="listCount" class="badge-count">0건</span>
+        </div>
+        <div id="txList" class="tx-list"></div>
+      </div>
+    </section>
+
+    <!-- 탭 2: 통계 -->
+    <section id="tab-stats" class="tab-panel">
+      <div class="view-toggle stat-tabs" id="statTabs">
+        <button type="button" data-stat="month" aria-pressed="true">월별 통계</button>
+        <button type="button" data-stat="year" aria-pressed="false">연별 통계</button>
+      </div>
+      <div id="statMonth">
+      <div class="card">
+        <div class="card-header"><h2 id="calTitle" class="card-title"></h2></div>
+        <div id="cal" class="cal"></div>
+      </div>
+      <div class="card detail">
+        <div class="card-header">
+          <h2 id="detTitle" class="card-title"></h2>
+          <span id="detCount" class="badge-count">0건</span>
+          <button type="button" id="detAll" class="btn-sm" hidden>한 달 모두 보기</button>
+        </div>
+        <div id="detList" class="tx-list"></div>
+      </div>
+      <div class="card">
+        <div class="card-header">
+          <h2 id="statsExpTitle" class="card-title">1월 분류별 지출</h2>
+        </div>
+        <div id="statsExpBody"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2 id="statsIncTitle" class="card-title">1월 분류별 수입</h2>
+        </div>
+        <div id="statsIncBody"></div>
+      </div>
+      </div>
+
+      <div id="statYear" hidden>
+      <div class="annual-summary-grid">
+        <div class="annual-card inc">
+          <div class="summary-label">연간 수입</div>
+          <div id="annTotInc" class="summary-value">0원</div>
+        </div>
+        <div class="annual-card exp">
+          <div class="summary-label">연간 지출</div>
+          <div id="annTotExp" class="summary-value">0원</div>
+        </div>
+        <div class="annual-card bal">
+          <div class="summary-label">연간 잔액</div>
+          <div id="annTotBal" class="summary-value">0원</div>
+        </div>
+        <div class="annual-card rate">
+          <div class="summary-label">연간 저축률</div>
+          <div id="annTotRate" class="summary-value">0%</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2 id="annMonthlyTitle" class="card-title">2027년 월별 요약</h2>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>월</th>
+                <th>수입</th>
+                <th>지출</th>
+                <th>잔액</th>
+                <th>저축률</th>
+              </tr>
+            </thead>
+            <tbody id="annMonthlyBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">분류별 월별 지출 현황</h2>
+          <label class="toggle-label">
+            <input type="checkbox" id="chkAnnualOnlyUsed" checked />
+            <span>지출 있는 분류만 보기</span>
+          </label>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>분류</th>
+                <th>합계</th>
+                <th>1월</th>
+                <th>2월</th>
+                <th>3월</th>
+                <th>4월</th>
+                <th>5월</th>
+                <th>6월</th>
+                <th>7월</th>
+                <th>8월</th>
+                <th>9월</th>
+                <th>10월</th>
+                <th>11월</th>
+                <th>12월</th>
+              </tr>
+            </thead>
+            <tbody id="annCatMatrixBody"></tbody>
+          </table>
+        </div>
+      </div>
+      </div>
+    </section>
+
+    <!-- 탭 4: 설정 -->
+    <section id="tab-settings" class="tab-panel">
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">지출 분류 관리</h2>
+        </div>
+        <div id="expCatTags" class="tag-list"></div>
+        <div class="tag-add-row">
+          <input type="text" id="inpNewExpCat" class="form-control" placeholder="새 지출 분류 입력" aria-label="새 지출 분류 입력" maxlength="20" />
+          <button type="button" id="btnAddExpCat" class="btn-add-tag">추가</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">수입 분류 관리</h2>
+        </div>
+        <div id="incCatTags" class="tag-list"></div>
+        <div class="tag-add-row">
+          <input type="text" id="inpNewIncCat" class="form-control" placeholder="새 수입 분류 입력" aria-label="새 수입 분류 입력" maxlength="20" />
+          <button type="button" id="btnAddIncCat" class="btn-add-tag">추가</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">결제수단 관리</h2>
+        </div>
+        <div id="payTags" class="tag-list"></div>
+        <div class="tag-add-row">
+          <input type="text" id="inpNewPay" class="form-control" placeholder="새 결제수단 입력" aria-label="새 결제수단 입력" maxlength="20" />
+          <button type="button" id="btnAddPay" class="btn-add-tag">추가</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header"><h2 class="card-title">함께 쓰기</h2></div>
+        <div id="bookCur" hidden>
+          <p class="sub-title">초대 링크</p>
+          <div class="tag-add-row"><div class="invite" id="bcLink"></div><button type="button" class="btn-add-tag" id="bcCopy">복사</button></div>
+          <p class="helper-text">링크를 받은 사람은 로그인하면 이 가계부를 보고 고칠 수 있어요. 함께 쓸 사람에게만 보내세요.</p>
+          <p class="sub-title">함께 쓰는 사람</p>
+          <div class="members" id="bcMembers"></div>
+          <p class="sub-title">가계부 이름</p>
+          <form class="tag-add-row" id="bcRename"><input type="text" id="bcName" class="form-control" maxlength="30" aria-label="가계부 이름"><button class="btn-add-tag">바꾸기</button></form>
+          <p class="sub-title"></p>
+          <button type="button" class="btn-danger" id="bcLeave"></button>
+        </div>
+        <p class="sub-title">새 가계부 만들기</p>
+        <form class="tag-add-row" id="bnCreate"><input type="text" id="bnName" class="form-control" placeholder="예: 우리집" maxlength="30" aria-label="새 가계부 이름"><button class="btn-add-tag">만들기</button></form>
+        <p class="sub-title">초대받은 가계부에 들어가기</p>
+        <form class="tag-add-row" id="bnJoin"><input type="text" id="bnCode" class="form-control" placeholder="초대 링크 붙여 넣기" aria-label="초대 링크"><button class="btn-add-tag">들어가기</button></form>
+        <div class="err" id="bookErr" role="alert"></div>
+        <p class="helper-text">내 가계부의 내역은 다른 사람에게 보이지 않아요.</p>
+      </div>
+
+      <div class="card">
+        <div class="card-header"><h2 class="card-title">데이터 관리</h2></div>
+        <div class="data-btn-group">
+          <button type="button" id="btnExportCsv" class="btn-outline">엑셀용 CSV 백업</button>
+          <button type="button" id="btnImportCsv" class="btn-outline">CSV 불러오기</button>
+          <input type="file" id="csvFile" accept=".csv,text/csv" hidden>
+          <button type="button" id="btnResetAll" class="btn-danger">내 가계부 초기화</button>
+        </div>
+        <p class="helper-text">예전 오키가계부에서 저장한 CSV 백업 파일을 불러올 수 있어요. 같은 파일을 두 번 불러와도 내역이 겹치지 않아요.</p>
+      </div>
+
+      <div class="card">
+        <div class="card-header"><h2 class="card-title">내 계정</h2></div>
+        <div class="members"><strong id="meName"></strong><br><span id="meMail"></span></div>
+        <p class="sub-title"></p>
+        <div class="data-btn-group">
+          <button type="button" class="btn-outline" id="installBtn" hidden>앱으로 설치하기</button>
+          <button type="button" class="btn-outline" id="logout">로그아웃</button>
+        </div>
+        <p class="helper-text" id="logoutNote">로그아웃하면 이 브라우저의 완료각도 함께 로그아웃돼요.</p>
+      </div>
+    </section>
+  </div>
+
+  <!-- 하단 고정 네비게이션 -->
+  <nav class="bottom-nav" aria-label="하단 메뉴">
+    <button type="button" class="nav-btn active" data-tab="input">
+      <span class="nav-pill">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <rect x="4" y="4" width="14" height="16" rx="4" fill="#FDE68A" stroke="#D97706" stroke-width="1.6"/>
+          <path d="M8 9H13M8 13H11" stroke="#92400E" stroke-width="1.6" stroke-linecap="round"/>
+          <path d="M13.5 16.5L19 11L20.8 12.8L15.3 18.3L12.8 19L13.5 16.5Z" fill="#FB923C" stroke="#C2410C" stroke-width="1.4" stroke-linejoin="round"/>
+        </svg>
+      </span>
+      <span>입력</span>
+    </button>
+
+    <button type="button" class="nav-btn" data-tab="stats">
+      <span class="nav-pill">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <rect x="4" y="12" width="4.2" height="8" rx="2.1" fill="#86EFAC" stroke="#16A34A" stroke-width="1.5"/>
+          <rect x="9.9" y="7" width="4.2" height="13" rx="2.1" fill="#FDBA74" stroke="#EA580C" stroke-width="1.5"/>
+          <rect x="15.8" y="4" width="4.2" height="16" rx="2.1" fill="#F9A8D4" stroke="#DB2777" stroke-width="1.5"/>
+        </svg>
+      </span>
+      <span>통계</span>
+    </button>
+
+    <button type="button" class="nav-btn" data-tab="settings">
+      <span class="nav-pill">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M12 4C13.3 4 14.3 5 14.4 6.2C15.5 5.6 16.9 5.9 17.6 7C18.3 8 18.1 9.4 17.2 10.2C18.4 10.6 19.2 11.7 19.2 13C19.2 14.3 18.4 15.4 17.2 15.8C18.1 16.6 18.3 18 17.6 19C16.9 20.1 15.5 20.4 14.4 19.8C14.3 21 13.3 22 12 22C10.7 22 9.7 21 9.6 19.8C8.5 20.4 7.1 20.1 6.4 19C5.7 18 5.9 16.6 6.8 15.8C5.6 15.4 4.8 14.3 4.8 13C4.8 11.7 5.6 10.6 6.8 10.2C5.9 9.4 5.7 8 6.4 7C7.1 5.9 8.5 5.6 9.6 6.2C9.7 5 10.7 4 12 4Z" fill="#DDD6FE" stroke="#7C3AED" stroke-width="1.5"/>
+          <circle cx="12" cy="13" r="3" fill="#FFFFFF" stroke="#7C3AED" stroke-width="1.5"/>
+        </svg>
+      </span>
+      <span>설정</span>
+    </button>
+  </nav>
+</div>
+
+  <!-- 토스트 -->
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <!-- 커스텀 모달 -->
+  <div id="modalBackdrop" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal-box">
+      <h3 id="modalTitle" class="modal-title">확인</h3>
+      <p id="modalDesc" class="modal-desc"></p>
+      <div id="modalActions" class="modal-actions"></div>
+    </div>
+  </div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>

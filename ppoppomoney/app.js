@@ -1,0 +1,698 @@
+// 설정 파일은 브라우저가 옛날 것을 붙잡고 있지 않게 매번 새로 읽는다 (오프라인이면 저장본)
+const firebaseConfig = await import('./firebase-config.js?v=' + Date.now())
+  .catch(() => import('./firebase-config.js'))
+  .then(m => m.firebaseConfig)
+  .catch(() => null);
+
+import { holidayNames } from './holidays.js';
+
+const FB_VER = '10.12.2';
+const qs = new URLSearchParams(location.search);
+const LOCAL = ['localhost', '127.0.0.1'].includes(location.hostname);
+// 체험 모드: 설정이 없거나, 내 컴퓨터에서 ?demo 로 열었을 때. 서버에 아무것도 보내지 않는다.
+const DEMO = !firebaseConfig?.apiKey || (LOCAL && qs.has('demo'));
+
+const MAX_AMT = 9999999999;
+const DEF_CATS = {
+  out: ['식비', '카페/간식', '생활용품', '교통', '주거/통신', '의료/건강', '쇼핑', '문화/여가', '경조사', '기타'],
+  in: ['급여', '부수입', '용돈', '이자/배당', '기타수입'],
+  pay: ['체크카드', '신용카드', '현금', '계좌이체']
+};
+const KIND = { out: '지출', in: '수입' }, CLS = { out: 'expense', in: 'income' };
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const pad = n => String(n).padStart(2, '0');
+const ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+const fmt = n => n.toLocaleString('ko-KR');
+const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const lsGet = (k, def) => { try { const v = localStorage.getItem(k); return v == null ? def : JSON.parse(v); } catch { return def; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* 저장 불가 */ } };
+const isDate = s => { const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(s || ''); return !!m && ymd(new Date(+m[1], m[2] - 1, +m[3])) === s; };
+const valid = o => o && (o.k === 'out' || o.k === 'in') && Number.isInteger(o.a) && o.a > 0 && o.a <= MAX_AMT && isDate(o.d);
+const cut = (s, n) => String(s ?? '').trim().slice(0, n);
+const clean = o => ({
+  k: o.k, a: o.a, d: o.d, c: cut(o.c, 20), t: cut(o.t, 100) || cut(o.c, 20) || '내역', p: cut(o.p, 20), m: cut(o.m, 200),
+  g: cut(o.g, 40), gi: Math.trunc(+o.gi) || 0, gn: Math.trunc(+o.gn) || 0, at: +o.at || 0, by: o.by || '', byName: cut(o.byName, 50)
+});
+
+/* ───────── 저장소: 체험 모드(이 기기) ───────── */
+function demoBackend() {
+  const KEY = 'gagyebu-demo-v2';
+  const st = lsGet(KEY, { entries: { me: {} }, books: {}, cats: null });
+  const subs = new Set();
+  const save = () => { lsSet(KEY, st); subs.forEach(f => f()); };
+  const sub = f => { subs.add(f); f(); return () => subs.delete(f); };
+  const me = { uid: 'demo', name: '체험 사용자', email: '이 기기에만 저장돼요' };
+  return {
+    demo: true,
+    onUser(cb) { setTimeout(() => cb(me), 0); },
+    async signIn() {}, async signOut() {},
+    watchBooks(uid, cb) { return sub(() => cb(Object.entries(st.books).map(([id, b]) => ({ id, ...b })))); },
+    watchEntries(key, from, to, cb) { return sub(() => cb(Object.fromEntries(Object.entries(st.entries[key] || {}).filter(([, o]) => o.d >= from && o.d <= to)), false)); },
+    async putMany(key, m) { Object.assign(st.entries[key] ||= {}, m); save(); },
+    async delMany(key, ids) { for (const id of ids) delete st.entries[key]?.[id]; save(); },
+    async all(key) { return { ...(st.entries[key] || {}) }; },
+    async groupIds(key, g) { return Object.entries(st.entries[key] || {}).filter(([, o]) => o.g === g).map(([id]) => id); },
+    watchMyCats(uid, cb) { return sub(() => cb(st.cats)); },
+    async saveCats(key, cats) { if (key === 'me') st.cats = cats; else st.books[key].cats = cats; save(); },
+    async createBook(name) { const id = 'demo' + newId(); st.books[id] = { name, owner: 'demo', members: ['demo'], names: { demo: me.name }, createdAt: Date.now() }; save(); return id; },
+    async joinBook() { throw Object.assign(new Error('demo'), { code: 'demo' }); },
+    async renameBook(id, name) { st.books[id].name = name; save(); },
+    async leaveBook(id) { delete st.books[id]; delete st.entries[id]; save(); }
+  };
+}
+
+/* ───────── 저장소: Firebase (완료각과 같은 프로젝트, 다른 컬렉션) ─────────
+   내 가계부: ledgerUsers/{uid}/entries   함께 쓰는 가계부: books/{id}/entries */
+async function firebaseBackend() {
+  const base = `https://www.gstatic.com/firebasejs/${FB_VER}/`;
+  const [{ initializeApp }, A, F] = await Promise.all([
+    import(base + 'firebase-app.js'), import(base + 'firebase-auth.js'), import(base + 'firebase-firestore.js')
+  ]);
+  const app = initializeApp(firebaseConfig);
+  const auth = A.getAuth(app);
+  let db;
+  try { db = F.initializeFirestore(app, { localCache: F.persistentLocalCache({ tabManager: F.persistentMultipleTabManager() }) }); }
+  catch { db = F.getFirestore(app); }
+  let me = null;
+  const root = key => key === 'me' ? F.doc(db, 'ledgerUsers', me.uid) : F.doc(db, 'books', key);
+  const col = key => F.collection(root(key), 'entries');
+  // 한 번에 400건씩 나눠 쓴다
+  async function batched(list, fn) {
+    const jobs = [];
+    for (let i = 0; i < list.length; i += 400) {
+      const b = F.writeBatch(db);
+      list.slice(i, i + 400).forEach(x => fn(b, x));
+      jobs.push(b.commit());
+    }
+    await Promise.all(jobs);
+  }
+  const delMany = (key, ids) => { const c = col(key); return batched(ids, (b, id) => b.delete(F.doc(c, id))); };
+  const all = async key => Object.fromEntries((await F.getDocsFromServer(col(key))).docs.map(d => [d.id, d.data()]));
+  A.getRedirectResult(auth).catch(() => {});
+  return {
+    demo: false,
+    onUser(cb) {
+      A.onAuthStateChanged(auth, u => {
+        me = u ? { uid: u.uid, name: (u.displayName || (u.email || '').split('@')[0] || '사용자').slice(0, 50), email: u.email || '' } : null;
+        cb(me);
+      });
+    },
+    async signIn() {
+      const p = new A.GoogleAuthProvider();
+      p.setCustomParameters({ prompt: 'select_account' });
+      try { await A.signInWithPopup(auth, p); }
+      catch (e) {
+        if (['auth/popup-blocked', 'auth/operation-not-supported-in-this-environment'].includes(e.code)) await A.signInWithRedirect(auth, p);
+        else throw e;
+      }
+    },
+    signOut() { return A.signOut(auth); },
+    watchBooks(uid, cb, err) {
+      return F.onSnapshot(F.query(F.collection(db, 'books'), F.where('members', 'array-contains', uid)), s => cb(s.docs.map(d => ({ id: d.id, ...d.data() }))), err);
+    },
+    // 고른 한 해만 읽는다 (내역이 쌓여도 무료 사용량을 적게 쓰도록)
+    watchEntries(key, from, to, cb, err) {
+      return F.onSnapshot(F.query(col(key), F.where('d', '>=', from), F.where('d', '<=', to)), { includeMetadataChanges: true },
+        s => cb(Object.fromEntries(s.docs.map(d => [d.id, d.data()])), s.metadata.fromCache), err);
+    },
+    putMany(key, m) { const c = col(key); return batched(Object.entries(m), (b, [id, o]) => b.set(F.doc(c, id), o)); },
+    delMany, all,
+    async groupIds(key, g) { return (await F.getDocs(F.query(col(key), F.where('g', '==', g)))).docs.map(d => d.id); },
+    watchMyCats(uid, cb, err) { return F.onSnapshot(root('me'), s => cb(s.data()?.cats || null), err); },
+    saveCats(key, cats) { return key === 'me' ? F.setDoc(root(key), { cats }) : F.updateDoc(root(key), { cats }); },
+    async createBook(name) {
+      const ref = F.doc(F.collection(db, 'books'));
+      await F.setDoc(ref, { name, owner: me.uid, members: [me.uid], names: { [me.uid]: me.name }, createdAt: Date.now() });
+      return ref.id;
+    },
+    async joinBook(id) {
+      const ref = root(id), s = await F.getDoc(ref);
+      if (!s.exists()) throw Object.assign(new Error('없는 코드'), { code: 'not-found' });
+      if (!s.data().members.includes(me.uid)) await F.updateDoc(ref, { members: F.arrayUnion(me.uid), ['names.' + me.uid]: me.name });
+      return s.data().name;
+    },
+    renameBook(id, name) { return F.updateDoc(root(id), { name }); },
+    async leaveBook(id, isLast) {
+      if (!isLast) return F.updateDoc(root(id), { members: F.arrayRemove(me.uid), ['names.' + me.uid]: F.deleteField() });
+      // 마지막 사람이 나가면 내역을 모두 지운 뒤 가계부를 지운다
+      await delMany(id, Object.keys(await all(id)));
+      await F.deleteDoc(root(id));
+    }
+  };
+}
+
+/* ───────── 화면 상태 ───────── */
+let B = null, user = null, books = [], myCats = null;
+let cur = lsGet('gagyebu-cur', 'me');
+let entries = {}, fromCache = true, loadErr = false;
+let unsubE = null, unsubB = null, unsubC = null, watching = '';
+let todayS = ymd(new Date()), year = +todayS.slice(0, 4), month = +todayS.slice(5, 7);
+let tab = 'input', stat = 'month', day = ''; // stat: 통계 종류(month/year), day: 달력에서 고른 날(빈 값이면 한 달 전체)
+let kind = 'out', editing = null, toastT = 0, deferredInstall = null;
+const pendingJoin = (qs.get('join') || '').trim();
+
+const curBook = () => books.find(b => b.id === cur);
+const ym = () => year + '-' + pad(month);
+function names(k) {
+  const saved = (cur === 'me' ? myCats : curBook()?.cats)?.[k];
+  const list = Array.isArray(saved) ? saved.filter(s => typeof s === 'string' && s) : [];
+  return list.length ? list : DEF_CATS[k].slice();
+}
+const monthList = () => Object.entries(entries).filter(([, o]) => o.d.startsWith(ym())).map(([id, o]) => ({ id, ...o })).sort((a, b) => a.d < b.d ? 1 : a.d > b.d ? -1 : b.at - a.at);
+const total = (list, k) => list.reduce((s, o) => s + (o.k === k ? o.a : 0), 0);
+
+function refreshStatus() {
+  const b = curBook();
+  $('st').classList.toggle('ok', !B.demo && !loadErr && navigator.onLine && !fromCache);
+  $('st').textContent = B.demo ? '체험 모드 · 이 기기에만 저장돼요'
+    : loadErr ? '내역을 불러오지 못했어요. 새로고침해 주세요.'
+    : !navigator.onLine ? '오프라인 · 연결되면 자동으로 올라가요'
+    : fromCache ? '동기화하는 중…'
+    : b ? '동기화됨 · ' + b.members.length + '명이 함께 쓰는 가계부' : '동기화됨 · 나만 보는 가계부';
+}
+function toast(msg) {
+  $('toast').textContent = msg; $('toast').classList.add('show');
+  clearTimeout(toastT); toastT = setTimeout(() => $('toast').classList.remove('show'), 3000);
+}
+function fail(e) {
+  console.error(e);
+  const c = e?.code || '';
+  toast(c.includes('permission') ? '권한이 없어요. 함께 쓰는 가계부에서 빠졌는지 확인해 주세요.'
+    : c.includes('exhausted') ? '오늘 무료 사용량을 넘었어요. 내일 다시 시도해 주세요.'
+    : '처리하지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.');
+}
+function closeModal() { $('modalBackdrop').classList.remove('show'); }
+function openModal(title, desc, buttons, isRow) {
+  $('modalTitle').textContent = title; $('modalDesc').textContent = desc;
+  const box = $('modalActions');
+  box.className = 'modal-actions' + (isRow ? ' row' : ''); box.innerHTML = '';
+  for (const [label, cls, fn] of buttons) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'modal-btn ' + cls; b.textContent = label;
+    b.onclick = () => { closeModal(); if (fn) fn(); };
+    box.append(b);
+  }
+  $('modalBackdrop').classList.add('show');
+  box.querySelector('.cancel').focus();
+}
+
+/* ───────── 구독 ───────── */
+function watch() {
+  const key = cur + '/' + year;
+  if (watching === key) return;
+  watching = key;
+  if (unsubE) unsubE();
+  entries = {}; fromCache = true; loadErr = false;
+  unsubE = B.watchEntries(cur, year + '-01-01', year + '-12-31', (m, cache) => {
+    if (watching !== key) return;
+    entries = Object.fromEntries(Object.entries(m).filter(([, o]) => valid(o)).map(([id, o]) => [id, clean(o)]));
+    fromCache = cache;
+    if (editing && !entries[editing.id]) stopEdit();
+    render();
+  }, e => { console.error(e); loadErr = true; watching = ''; refreshStatus(); });
+}
+function pick(id) {
+  if (id !== 'me' && !books.some(b => b.id === id)) id = 'me';
+  cur = id; lsSet('gagyebu-cur', cur);
+  $('bookErr').textContent = '';
+  stopEdit(); watch(); render();
+  if (id !== 'me') $('bcName').value = curBook().name;
+}
+function go(y, m) {
+  year = y; month = m; day = '';
+  watch(); render(); scrollPill();
+}
+function scrollPill() {
+  const w = $('monthPills'), p = w.children[month - 1];
+  if (p) w.scrollTo({ left: p.offsetLeft - w.offsetLeft - (w.clientWidth - p.offsetWidth) / 2, behavior: 'smooth' });
+}
+
+/* ───────── 저장 ───────── */
+// 화면은 바로 바꾸고, 서버 응답은 기다리지 않는다 (오프라인에서도 쓰도록)
+function putMany(m) {
+  for (const [id, o] of Object.entries(m)) { m[id] = clean(o); if (o.d.startsWith(year + '-')) entries[id] = m[id]; else delete entries[id]; }
+  B.putMany(cur, m).catch(fail);
+}
+function delMany(ids) {
+  for (const id of ids) delete entries[id];
+  if (editing && ids.includes(editing.id)) stopEdit();
+  B.delMany(cur, ids).catch(fail);
+  render();
+}
+async function askDelete(id) {
+  const o = entries[id], key = cur; if (!o) return;
+  let ids = [];
+  // 할부는 다른 해의 회차까지 찾아야 해서 저장소에 물어본다
+  if (o.g) { try { ids = await B.groupIds(key, o.g); } catch (e) { return fail(e); } }
+  if (cur !== key) return;
+  if (ids.length > 1) {
+    openModal('할부 내역 삭제', "'" + o.t + "' 항목은 총 " + ids.length + '건으로 연결된 할부 내역입니다. 어떻게 삭제할까요?', [
+      ['이 회차만 삭제', 'danger-soft', () => { delMany([id]); toast('선택한 할부 회차를 삭제했습니다.'); }],
+      ['할부 전체 삭제 (' + ids.length + '건)', 'danger', () => { delMany(ids); toast('할부 전체(' + ids.length + '건)를 삭제했습니다.'); }],
+      ['취소', 'cancel']
+    ]);
+  } else {
+    openModal('내역 삭제', "'" + o.t + "' (" + fmt(o.a) + '원) 내역을 삭제할까요?', [
+      ['취소', 'cancel'], ['삭제', 'danger', () => { delMany([id]); toast('내역을 삭제했습니다.'); }]
+    ], true);
+  }
+}
+
+/* ───────── 그리기 ───────── */
+function render() {
+  const sel = $('selBook');
+  sel.hidden = !books.length;
+  sel.innerHTML = [{ id: 'me', name: '내 가계부' }, ...books.slice().sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0))].map(b => '<option value="' + esc(b.id) + '">' + esc(b.name) + '</option>').join('');
+  sel.value = cur;
+  const now = +todayS.slice(0, 4), from = Math.min(now - 5, year), to = Math.max(now + 5, year);
+  $('selYear').innerHTML = Array.from({ length: to - from + 1 }, (_, i) => '<option value="' + (from + i) + '">' + (from + i) + '년</option>').join('');
+  $('selYear').value = year;
+  [...$('monthPills').children].forEach((p, i) => { p.classList.toggle('active', i + 1 === month); p.setAttribute('aria-pressed', i + 1 === month); });
+
+  const isYear = tab === 'stats' && stat === 'year'; // 연별 통계에서는 달을 고를 필요가 없다
+  $('monthPills').hidden = isYear;
+  const list = monthList(), inc = total(list, 'in'), out = total(list, 'out');
+  $('lblSumIncome').textContent = month + '월 수입'; $('lblSumExpense').textContent = month + '월 지출'; $('lblSumBalance').textContent = month + '월 잔액';
+  $('valSumIncome').textContent = fmt(inc) + '원'; $('valSumExpense').textContent = fmt(out) + '원'; $('valSumBalance').textContent = fmt(inc - out) + '원';
+  $('monthlySummaryCards').classList.toggle('hidden', tab === 'settings' || isYear);
+  for (const p of document.querySelectorAll('.tab-panel')) p.classList.toggle('active', p.id === 'tab-' + tab);
+  for (const b of document.querySelectorAll('.nav-btn')) { b.classList.toggle('active', b.dataset.tab === tab); b.toggleAttribute('aria-current', b.dataset.tab === tab); }
+
+  // 입력 탭에서는 입력칸이 먼저 보이도록 합계를 입력칸 다음에 둔다
+  const sum = $('monthlySummaryCards'), next = tab === 'input' ? $('txList').closest('.card') : $('tab-input');
+  if (sum.nextElementSibling !== next) next.before(sum);
+  renderForm();
+  if (tab === 'input') renderList(list);
+  else if (tab === 'stats') {
+    for (const b of $('statTabs').children) b.setAttribute('aria-pressed', b.dataset.stat === stat);
+    $('statMonth').hidden = isYear; $('statYear').hidden = !isYear;
+    if (isYear) renderAnnual(); else { renderCal(list); renderDetail(list); renderStat('Exp', list, 'out'); renderStat('Inc', list, 'in'); }
+  }
+  else renderSettings();
+  refreshStatus();
+}
+
+const txHtml = (list, empty) => list.length ? list.map(o => '<div class="tx-item ' + CLS[o.k] + '"><div class="tx-left"><div class="tx-meta"><span>' + o.d + '</span><span class="tx-cat-badge">' + esc(o.c) + '</span><span>' + esc(o.p) + '</span>' +
+  (o.gn > 1 ? '<span class="tx-inst-badge">할부 ' + o.gi + '/' + o.gn + '</span>' : '') + (cur !== 'me' && o.byName ? '<span>' + esc(o.byName) + '</span>' : '') + '</div>' +
+  '<div class="tx-desc">' + esc(o.t) + '</div>' + (o.m ? '<div class="tx-memo">' + esc(o.m) + '</div>' : '') + '</div>' +
+  '<div class="tx-right"><div class="tx-amount ' + CLS[o.k] + '">' + (o.k === 'in' ? '+' : '-') + fmt(o.a) + '원</div><div class="tx-actions">' +
+  '<button type="button" class="btn-sm edit" data-edit="' + esc(o.id) + '">수정</button><button type="button" class="btn-sm delete" data-del="' + esc(o.id) + '">삭제</button></div></div></div>').join('')
+  : '<div class="empty-state">' + empty + '</div>';
+function renderList(list) {
+  $('listTitle').textContent = month + '월 내역';
+  $('listCount').textContent = list.length + '건';
+  $('txList').innerHTML = txHtml(list, '등록된 내역이 없습니다. 새 내역을 입력해 보세요.');
+}
+// 달력 아래 상세 내역: 날을 고르면 그날만, 아니면 한 달 전체
+function renderDetail(list) {
+  if (day) list = list.filter(o => o.d === day);
+  $('calTitle').textContent = year + '년 ' + month + '월';
+  $('detTitle').textContent = month + '월 ' + (day ? +day.slice(8) + '일 ' : '') + '상세 내역';
+  $('detCount').textContent = list.length + '건';
+  $('detAll').hidden = !day;
+  $('detList').innerHTML = txHtml(list, day ? '이 날은 내역이 없습니다.' : '이 달은 내역이 없습니다.');
+}
+
+const short = n => n >= 1000000 ? fmt(Math.floor(n / 10000)) + '만' : fmt(n);
+function renderCal(list) {
+  const byDay = {};
+  for (const o of list) (byDay[o.d] ||= []).push(o);
+  let h = ['일', '월', '화', '수', '목', '금', '토'].map(d => '<span>' + d + '</span>').join('') + '<i></i>'.repeat(new Date(year, month - 1, 1).getDay());
+  for (let i = 1, n = new Date(year, month, 0).getDate(); i <= n; i++) {
+    const d = new Date(year, month - 1, i), s = ymd(d), l = byDay[s] || [], out = total(l, 'out'), inc = total(l, 'in'), hol = holidayNames(d).join('·');
+    const cls = ['cal-day', (d.getDay() === 0 || hol) ? 'sun' : d.getDay() === 6 && 'sat', s === todayS && 'today', s === day && 'sel'].filter(Boolean).join(' ');
+    h += '<button type="button" class="' + cls + '" data-day="' + s + '" aria-pressed="' + (s === day) + '" aria-label="' + i + '일' + (hol ? ' ' + esc(hol) : '') + (inc ? ', 수입 ' + fmt(inc) + '원' : '') + (out ? ', 지출 ' + fmt(out) + '원' : '') + '"><b>' + i + '</b>' +
+      (hol ? '<small class="hol">' + esc(hol) + '</small>' : '') + (inc ? '<small class="income">+' + short(inc) + '</small>' : '') + (out ? '<small class="expense">-' + short(out) + '</small>' : '') + '</button>';
+  }
+  $('cal').innerHTML = h;
+}
+
+function renderStat(id, list, k) {
+  const sum = total(list, k), m = new Map();
+  for (const o of list) if (o.k === k) m.set(o.c, (m.get(o.c) || 0) + o.a);
+  $('stats' + id + 'Title').textContent = month + '월 분류별 ' + KIND[k];
+  $('stats' + id + 'Body').innerHTML = m.size ? [...m].sort((a, b) => b[1] - a[1]).map(([c, v]) => {
+    const pct = v / sum * 100;
+    return '<div class="stat-row"><div class="stat-top"><span>' + esc(c) + '</span><span>' + fmt(v) + '원 (' + (pct < 1 ? '1% 미만' : Math.round(pct) + '%') + ')</span></div><div class="stat-bar-bg"><div class="stat-bar-fill ' + CLS[k] + '" style="width:' + pct.toFixed(1) + '%"></div></div></div>';
+  }).join('') : '<div class="empty-state">해당 월의 ' + KIND[k] + ' 내역이 없습니다.</div>';
+}
+
+function renderAnnual() {
+  const inc = Array(12).fill(0), out = Array(12).fill(0), mat = new Map(names('out').map(c => [c, Array(12).fill(0)]));
+  for (const o of Object.values(entries)) {
+    const i = +o.d.slice(5, 7) - 1;
+    if (o.k === 'in') { inc[i] += o.a; continue; }
+    out[i] += o.a;
+    if (!mat.has(o.c)) mat.set(o.c, Array(12).fill(0));
+    mat.get(o.c)[i] += o.a;
+  }
+  const add = a => a.reduce((x, y) => x + y, 0), rate = (i, o) => i > 0 ? Math.round((i - o) / i * 100) + '%' : '-';
+  const ti = add(inc), to = add(out), tr = (cls, cells) => '<tr class="' + cls + '">' + cells.map(c => '<td>' + c + '</td>').join('') + '</tr>';
+  $('annTotInc').textContent = fmt(ti) + '원'; $('annTotExp').textContent = fmt(to) + '원'; $('annTotBal').textContent = fmt(ti - to) + '원'; $('annTotRate').textContent = rate(ti, to);
+  $('annMonthlyTitle').textContent = year + '년 월별 요약';
+  const avg = n => fmt(Math.round(n / 12));
+  $('annMonthlyBody').innerHTML = tr('row-highlight', ['연간 합계', fmt(ti), fmt(to), fmt(ti - to), rate(ti, to)]) + tr('row-avg', ['월 평균', avg(ti), avg(to), avg(ti - to), rate(ti, to)]) +
+    inc.map((v, i) => tr('', ['<button type="button" class="month-link" data-goto="' + (i + 1) + '">' + (i + 1) + '월</button>', fmt(v), fmt(out[i]), fmt(v - out[i]), rate(v, out[i])])).join('');
+  const only = $('chkAnnualOnlyUsed').checked;
+  $('annCatMatrixBody').innerHTML = tr('row-highlight', ['합계', fmt(to), ...out.map(fmt)]) +
+    [...mat].filter(([, a]) => !only || add(a)).map(([c, a]) => tr('', [esc(c), '<strong>' + fmt(add(a)) + '</strong>', ...a.map(v => v ? fmt(v) : '-')])).join('');
+}
+
+function renderSettings() {
+  for (const [id, k, cls] of [['expCatTags', 'out', 'exp'], ['incCatTags', 'in', 'inc'], ['payTags', 'pay', 'pay']])
+    $(id).innerHTML = names(k).map(n => '<span class="tag-chip ' + cls + '"><span>' + esc(n) + '</span><button type="button" class="tag-del-btn" data-tk="' + k + '" data-tag="' + esc(n) + '" aria-label="' + esc(n) + ' 삭제">×</button></span>').join('');
+  const b = curBook();
+  $('bookCur').hidden = !b; $('btnResetAll').hidden = !!b;
+  if (b) {
+    $('bcLink').textContent = B.demo ? '체험 모드에서는 초대할 수 없어요' : location.origin + location.pathname + '?join=' + encodeURIComponent(b.id);
+    $('bcCopy').hidden = B.demo; $('bcCopy').textContent = navigator.share ? '공유' : '복사';
+    $('bcMembers').textContent = b.members.map(u => (b.names?.[u] || '이름 없음') + (u === user.uid ? ' (나)' : '')).join(', ');
+    $('bcLeave').textContent = b.members.length <= 1 ? '이 가계부 지우기' : '이 가계부에서 나가기';
+  }
+  $('meName').textContent = user.name; $('meMail').textContent = user.email;
+  $('logout').hidden = $('logoutNote').hidden = B.demo; $('installBtn').hidden = !deferredInstall;
+}
+
+/* ───────── 입력 폼 ───────── */
+const amount = () => Number($('inpAmount').value.replace(/\D/g, ''));
+// 지운 분류를 쓰던 내역을 고칠 때는 그 이름도 고를 수 있게 넣어 준다
+function fillSelect(id, list, extra) {
+  const el = $(id), prev = el.value;
+  if (extra && !list.includes(extra)) list = [extra, ...list];
+  const html = list.map(n => '<option>' + esc(n) + '</option>').join('');
+  if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; if (list.includes(prev)) el.value = prev; }
+}
+function renderForm() {
+  $('btnTypeExpense').className = 'type-btn' + (kind === 'out' ? ' active-expense' : '');
+  $('btnTypeIncome').className = 'type-btn' + (kind === 'in' ? ' active-income' : '');
+  fillSelect('inpCategory', names(kind), editing?.o.k === kind ? editing.o.c : '');
+  fillSelect('inpPayment', names('pay'), editing?.o.p);
+  $('formHeading').textContent = editing ? '내역 수정' : '새 내역 입력';
+  $('btnSubmitTx').textContent = editing ? '수정 완료' : '내역 추가하기';
+  $('btnCancelEdit').classList.toggle('show', !!editing);
+  $('tab-input').classList.toggle('editing', !!editing);
+  renderInstallment();
+}
+const canSplit = () => kind === 'out' && !editing && $('inpPayment').value.includes('신용카드');
+function renderInstallment() {
+  $('installmentBox').classList.toggle('show', canSplit());
+  const n = +$('inpInstallment').value, a = amount(), base = Math.floor(a / n), rem = a - base * n;
+  $('installmentPreview').textContent = n <= 1 ? '일시불로 1건 저장됩니다.'
+    : !a ? n + '개월 자동 분할 (금액을 입력하면 월 납입액이 표시됩니다).'
+    : !rem ? '매달 ' + fmt(base) + '원 × ' + n + '개월 자동 저장'
+    : '1회차 ' + fmt(base + rem) + '원, 2~' + n + '회차 ' + fmt(base) + '원 (총 ' + fmt(a) + '원)';
+}
+function clearForm() { for (const id of ['inpDesc', 'inpAmount', 'inpMemo']) $(id).value = ''; $('inpInstallment').value = '1'; }
+function stopEdit() { if (editing) { editing = null; clearForm(); } $('inpDate').value = todayS; }
+function startEdit(id) {
+  const o = entries[id]; if (!o) return;
+  editing = { id, o, back: tab }; kind = o.k; tab = 'input'; // 다 고치면 원래 보던 탭으로 돌아간다
+  render();
+  $('inpDate').value = o.d; $('inpCategory').value = o.c; $('inpPayment').value = o.p;
+  $('inpDesc').value = o.t; $('inpAmount').value = fmt(o.a); $('inpMemo').value = o.m;
+  scrollTo({ top: 0, behavior: 'smooth' });
+}
+// n달 뒤 같은 날. 그 달에 없는 날이면 말일
+function addMonths(s, n) {
+  const [y, m, d] = s.split('-').map(Number), last = new Date(y, m + n, 0).getDate();
+  return ymd(new Date(y, m - 1 + n, Math.min(d, last)));
+}
+function submitTx() {
+  const a = amount(), d = $('inpDate').value, t = $('inpDesc').value.trim();
+  if (!isDate(d) || !t || !(a > 0 && a <= MAX_AMT)) return toast('날짜, 내역, 금액을 정확히 입력해 주세요.');
+  const o = { k: kind, a, d, t, c: $('inpCategory').value, p: $('inpPayment').value, m: $('inpMemo').value };
+  if (editing) {
+    putMany({ [editing.id]: { ...editing.o, ...o } });
+    tab = editing.back; editing = null;
+    toast('내역을 수정했습니다.');
+  } else {
+    Object.assign(o, { at: Date.now(), by: cur === 'me' ? '' : user.uid, byName: cur === 'me' ? '' : user.name });
+    const n = canSplit() ? +$('inpInstallment').value : 1;
+    if (n > 1) {
+      if (a < n) return toast('할부 금액이 너무 작아요.');
+      const g = newId(), base = Math.floor(a / n), m = {};
+      for (let i = 0; i < n; i++) m[g + '_' + (i + 1)] = { ...o, a: i ? base : a - base * (n - 1), d: addMonths(d, i), g, gi: i + 1, gn: n };
+      putMany(m);
+      toast(n + '개월 할부 내역을 자동으로 나눠 저장했습니다.');
+    } else { putMany({ [newId()]: o }); toast('내역을 추가했습니다.'); }
+  }
+  clearForm();
+  go(+d.slice(0, 4), +d.slice(5, 7));
+  $('inpDate').value = todayS; // 새 입력은 늘 오늘 날짜로 시작
+}
+
+/* ───────── 분류·결제수단 ───────── */
+function saveNames(k, list) {
+  const cats = { out: names('out'), in: names('in'), pay: names('pay'), [k]: list };
+  if (cur === 'me') myCats = cats; else curBook().cats = cats;
+  B.saveCats(cur, cats).catch(fail);
+  render();
+}
+function addName(input, k) {
+  const v = $(input).value.trim().slice(0, 20), list = names(k);
+  if (!v) return toast('추가할 이름을 입력해 주세요.');
+  if (list.includes(v)) return toast('이미 등록된 항목입니다.');
+  if (list.length >= 60) return toast('항목은 60개까지 만들 수 있어요.');
+  $(input).value = '';
+  saveNames(k, [...list, v]);
+  toast("'" + v + "' 항목을 추가했습니다.");
+}
+
+/* ───────── CSV ───────── */
+const CSV_HEAD = ['날짜', '구분', '분류', '내역', '금액', '결제수단', '할부', '비고'];
+// 엑셀이 글자를 수식으로 실행하지 않게 = + - @ 로 시작하면 ' 를 붙인다 (불러올 때 뗀다)
+const csvCell = v => { let s = String(v ?? ''); if (typeof v === 'string' && /^[=+\-@\t\r]/.test(s)) s = "'" + s; return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+async function exportCsv() {
+  let m; try { m = await B.all(cur); } catch (e) { return fail(e); }
+  const list = Object.values(m).filter(valid).map(clean).sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : a.at - b.at);
+  if (!list.length) return toast('백업할 내역이 없어요.');
+  const text = '\uFEFF' + [CSV_HEAD, ...list.map(o => [o.d, KIND[o.k], o.c, o.t, o.a, o.p, o.gn > 1 ? '할부 ' + o.gi + '/' + o.gn : '일시불', o.m])].map(r => r.map(csvCell).join(',')).join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
+  a.download = '뽀뽀머니_백업_' + todayS + '.csv';
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  toast(list.length + '건을 CSV 파일로 저장했습니다.');
+}
+function parseCsv(text) {
+  const rows = []; let row = [], cell = '', q = false;
+  text = text.replace(/^\uFEFF/, '');
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c !== '"') cell += c; else if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; }
+    else if (c === '"') q = true;
+    else if (c === ',') { row.push(cell); cell = ''; }
+    else if (c === '\n') { row.push(cell.replace(/\r$/, '')); rows.push(row); row = []; cell = ''; }
+    else cell += c;
+  }
+  if (cell || row.length) { row.push(cell.replace(/\r$/, '')); rows.push(row); }
+  return rows;
+}
+// 내용이 같으면 같은 id → 같은 파일을 다시 불러와도 겹치지 않는다
+function hash(s) {
+  let a = 0xdeadbeef, b = 0x41c6ce57;
+  for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+  return (b >>> 0).toString(36) + (a >>> 0).toString(36);
+}
+async function importCsv(file) {
+  const buf = await file.arrayBuffer();
+  let text;
+  try { text = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { text = new TextDecoder('euc-kr').decode(buf); } // 엑셀에서 다시 저장한 파일
+  const rows = parseCsv(text), head = (rows.shift() || []).map(s => s.trim());
+  const at = Object.fromEntries(CSV_HEAD.map(n => [n, head.indexOf(n)]));
+  if (['날짜', '구분', '금액'].some(n => at[n] < 0)) return toast('가계부 CSV 백업 파일이 아니에요.');
+  const seen = {}, nth = s => (seen[s] = (seen[s] || 0) + 1), m = {};
+  let bad = 0;
+  for (const r of rows) {
+    if (r.every(c => !c.trim())) continue;
+    const get = n => (r[at[n]] || '').trim().replace(/^'(?=[=+\-@])/, '');
+    const dm = /^(\d{4})[-./]\s*(\d{1,2})[-./]\s*(\d{1,2})/.exec(get('날짜')), kindTxt = get('구분');
+    const raw = { k: kindTxt === '수입' ? 'in' : kindTxt === '지출' ? 'out' : '', a: Number(get('금액').replace(/[,원\s]/g, '') || NaN), d: dm ? dm[1] + '-' + pad(dm[2]) + '-' + pad(dm[3]) : '' };
+    if (!valid(raw)) { bad++; continue; }
+    const o = clean({ ...raw, c: get('분류') || '기타', t: get('내역'), p: get('결제수단'), m: get('비고') });
+    const inst = /(\d+)\s*\/\s*(\d+)/.exec(get('할부'));
+    if (inst && +inst[2] > 1) {
+      const s = ['g', o.t, o.c, o.p, inst[2]].join('|');
+      Object.assign(o, { gi: +inst[1], gn: +inst[2], g: 'csv' + hash(s + '|' + nth(s + '|' + inst[1])) });
+    }
+    const sig = [o.d, o.k, o.c, o.t, o.a, o.p, o.gi, o.gn, o.m].join('|');
+    const n = nth('e' + sig);
+    m['csv' + hash(sig + '|' + n)] = { ...o, at: Date.parse(o.d) + n, by: cur === 'me' ? '' : user.uid, byName: cur === 'me' ? '' : user.name };
+  }
+  const key = cur, ids = Object.keys(m);
+  if (!ids.length) return toast('불러올 내역이 없어요.');
+  let old; try { old = await B.all(key); } catch (e) { return fail(e); }
+  const fresh = ids.filter(id => !old[id]), note = (ids.length - fresh.length ? ' 이미 있는 ' + (ids.length - fresh.length) + '건은 건너뜁니다.' : '') + (bad ? ' 읽지 못한 ' + bad + '줄은 빠집니다.' : '');
+  if (!fresh.length) return toast('이미 모두 불러온 파일이에요.');
+  openModal('CSV 불러오기', '"' + (curBook()?.name || '내 가계부') + '"에 ' + fresh.length + '건을 추가할까요?' + note, [
+    ['취소', 'cancel'],
+    ['불러오기', '', async () => {
+      if (cur !== key) return;
+      try { await B.putMany(key, Object.fromEntries(fresh.map(id => [id, m[id]]))); } catch (e) { return fail(e); }
+      const last = fresh.map(id => m[id].d).sort().at(-1);
+      go(+last.slice(0, 4), +last.slice(5, 7));
+      toast(fresh.length + '건을 불러왔습니다.');
+    }]
+  ], true);
+}
+
+/* ───────── 함께 쓰기 ───────── */
+async function doJoin(raw) {
+  const id = (String(raw).match(/join=([A-Za-z0-9_-]+)/)?.[1] || raw).trim();
+  if (!/^[A-Za-z0-9_-]{6,64}$/.test(id)) throw Object.assign(new Error('bad'), { code: 'not-found' });
+  const name = await B.joinBook(id);
+  toast('"' + name + '" 가계부에 들어왔어요');
+  setTimeout(() => pick(id), 300);
+}
+const joinErr = e => e.code === 'demo' ? '체험 모드에서는 들어갈 수 없어요.' : e.code === 'not-found' ? '초대받은 가계부를 찾을 수 없어요. 링크 전체를 다시 붙여 넣어 보세요.' : '들어가지 못했어요. 잠시 후 다시 시도해 주세요.';
+
+/* ───────── 이벤트 ───────── */
+function bind() {
+  $('monthPills').innerHTML = Array.from({ length: 12 }, (_, i) => '<button type="button" class="month-pill" data-m="' + (i + 1) + '">' + (i + 1) + '월</button>').join('');
+  $('login').onclick = async () => {
+    $('loginErr').textContent = '';
+    try { await B.signIn(); }
+    catch (e) { if (!['auth/popup-closed-by-user', 'auth/cancelled-popup-request'].includes(e.code)) $('loginErr').textContent = '로그인하지 못했어요 (' + (e.code || e.message) + ')'; }
+  };
+  $('selBook').onchange = e => pick(e.target.value);
+  $('selYear').onchange = e => go(+e.target.value, month);
+  $('monthPills').onclick = e => { const b = e.target.closest('[data-m]'); if (b) go(year, +b.dataset.m); };
+  for (const b of document.querySelectorAll('.nav-btn')) b.onclick = () => { tab = b.dataset.tab; render(); scrollTo(0, 0); };
+
+  $('btnTypeExpense').onclick = () => { kind = 'out'; renderForm(); };
+  $('btnTypeIncome').onclick = () => { kind = 'in'; renderForm(); };
+  $('inpPayment').onchange = $('inpInstallment').onchange = renderInstallment;
+  $('inpAmount').oninput = () => {
+    // 쉼표를 넣으면서도 커서는 치던 자리에 둔다
+    const el = $('inpAmount'), after = el.value.slice(el.selectionStart).replace(/\D/g, '').length;
+    const n = el.value.replace(/\D/g, '').replace(/^0+/, '').slice(0, 10);
+    el.value = n ? fmt(+n) : '';
+    let pos = el.value.length;
+    for (let left = after; left > 0 && pos > 0; pos--) if (/\d/.test(el.value[pos - 1])) left--;
+    el.setSelectionRange(pos, pos);
+    renderInstallment();
+  };
+  $('txForm').onsubmit = e => { e.preventDefault(); submitTx(); };
+  $('btnCancelEdit').onclick = () => { tab = editing?.back || tab; stopEdit(); render(); };
+  $('txList').onclick = $('detList').onclick = e => {
+    const ed = e.target.closest('[data-edit]'), del = e.target.closest('[data-del]');
+    if (ed) startEdit(ed.dataset.edit); else if (del) askDelete(del.dataset.del);
+  };
+  $('statTabs').onclick = e => { const b = e.target.closest('[data-stat]'); if (b) { stat = b.dataset.stat; render(); if (stat === 'month') scrollPill(); } };
+  $('cal').onclick = e => {
+    const b = e.target.closest('[data-day]'); if (!b) return;
+    const d = b.dataset.day;
+    day = day === d ? '' : d; // 같은 날을 다시 누르면 한 달 전체
+    render(); $('cal').querySelector('[data-day="' + d + '"]').focus({ preventScroll: true });
+  };
+  $('detAll').onclick = () => { day = ''; render(); };
+  // 연별 표에서 달을 누르면 그 달의 월별 통계로
+  $('annMonthlyBody').onclick = e => { const b = e.target.closest('[data-goto]'); if (b) { stat = 'month'; go(year, +b.dataset.goto); scrollTo(0, 0); } };
+  $('chkAnnualOnlyUsed').onchange = renderAnnual;
+
+  // 설정
+  for (const [btn, inp, k] of [['btnAddExpCat', 'inpNewExpCat', 'out'], ['btnAddIncCat', 'inpNewIncCat', 'in'], ['btnAddPay', 'inpNewPay', 'pay']]) {
+    $(btn).onclick = () => addName(inp, k);
+    $(inp).onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); addName(inp, k); } };
+  }
+  $('tab-settings').addEventListener('click', e => {
+    const b = e.target.closest('[data-tag]'); if (!b) return;
+    const list = names(b.dataset.tk);
+    if (list.length <= 1) return toast('최소 1개 이상의 항목은 남겨두어야 합니다.');
+    saveNames(b.dataset.tk, list.filter(n => n !== b.dataset.tag));
+    toast("'" + b.dataset.tag + "' 항목을 삭제했습니다. 기존 내역은 그대로예요.");
+  });
+  $('btnExportCsv').onclick = exportCsv;
+  $('btnImportCsv').onclick = () => $('csvFile').click();
+  $('csvFile').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) importCsv(f).catch(fail); };
+  $('btnResetAll').onclick = () => openModal('내 가계부 초기화', '모든 해의 수입·지출 내역과 분류 설정을 지울까요? 되돌릴 수 없으니 먼저 CSV로 백업해 두세요.', [
+    ['취소', 'cancel'],
+    ['초기화', 'danger', async () => {
+      if (cur !== 'me') return;
+      try { await B.delMany('me', Object.keys(await B.all('me'))); await B.saveCats('me', DEF_CATS); myCats = null; stopEdit(); render(); toast('모든 데이터를 초기화했습니다.'); } catch (e) { fail(e); }
+    }]
+  ], true);
+  $('modalBackdrop').onclick = e => { if (e.target.id === 'modalBackdrop') closeModal(); };
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
+
+  // 함께 쓰기
+  const tryBook = async (msg, fn) => { $('bookErr').textContent = ''; try { await fn(); } catch (e) { console.error(e); $('bookErr').textContent = typeof msg === 'function' ? msg(e) : msg; } };
+  $('bnCreate').onsubmit = e => {
+    e.preventDefault();
+    const n = $('bnName').value.trim(); if (!n) return;
+    tryBook('만들지 못했어요. 인터넷 연결을 확인해 주세요.', async () => { const id = await B.createBook(n); $('bnName').value = ''; toast('"' + n + '" 가계부를 만들었어요.'); setTimeout(() => pick(id), 300); });
+  };
+  $('bnJoin').onsubmit = e => { e.preventDefault(); tryBook(joinErr, async () => { await doJoin($('bnCode').value); $('bnCode').value = ''; }); };
+  $('bcRename').onsubmit = e => {
+    e.preventDefault();
+    const n = $('bcName').value.trim(); if (!n) return;
+    tryBook('이름을 바꾸지 못했어요.', async () => { await B.renameBook(cur, n); toast('이름을 바꿨어요.'); });
+  };
+  $('bcCopy').onclick = async () => {
+    const url = $('bcLink').textContent;
+    try {
+      if (navigator.share) await navigator.share({ title: '뽀뽀머니 초대', text: '"' + curBook().name + '" 가계부를 함께 써요.', url });
+      else { await navigator.clipboard.writeText(url); toast('초대 링크를 복사했어요'); }
+    } catch { /* 취소 */ }
+  };
+  $('bcLeave').onclick = () => {
+    const b = curBook(); if (!b) return;
+    const last = b.members.length <= 1;
+    openModal(last ? '가계부 지우기' : '가계부에서 나가기', last ? '"' + b.name + '" 가계부와 모든 내역을 지울까요? 되돌릴 수 없어요.' : '"' + b.name + '" 가계부에서 나갈까요? 다시 들어오려면 초대 링크가 필요해요.', [
+      ['취소', 'cancel'],
+      [last ? '지우기' : '나가기', 'danger', () => tryBook('처리하지 못했어요. 인터넷 연결을 확인해 주세요.', async () => { await B.leaveBook(b.id, last); pick('me'); toast(last ? '가계부를 지웠어요' : '가계부에서 나왔어요'); })]
+    ], true);
+  };
+
+  $('logout').onclick = () => B.signOut();
+  $('installBtn').onclick = async () => { deferredInstall.prompt(); await deferredInstall.userChoice; deferredInstall = null; render(); };
+  addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferredInstall = e; if (user) render(); });
+  addEventListener('online', refreshStatus);
+  addEventListener('offline', refreshStatus);
+  // 자정을 넘겨 다시 열었을 때: 보고 있던 날이 '오늘'이었으면 새 오늘로 옮긴다
+  document.addEventListener('visibilitychange', () => {
+    const now = ymd(new Date());
+    if (document.hidden || now === todayS || !user) return;
+    const follow = !day && todayS.startsWith(ym());
+    if (!editing && $('inpDate').value === todayS) $('inpDate').value = now;
+    todayS = now;
+    if (follow) go(+now.slice(0, 4), +now.slice(5, 7)); else render();
+  });
+}
+
+/* ───────── 시작 ───────── */
+function onUser(u) {
+  user = u;
+  for (const f of [unsubE, unsubB, unsubC]) if (f) f();
+  unsubE = unsubB = unsubC = null; watching = ''; myCats = null; books = []; entries = {};
+  $('gate').hidden = !!u; $('app').hidden = !u;
+  if (!u) return;
+  let first = true;
+  unsubC = B.watchMyCats(u.uid, c => { myCats = c; if (!first) render(); }, e => console.error(e));
+  unsubB = B.watchBooks(u.uid, list => {
+    books = list;
+    if (first) {
+      first = false; pick(cur); scrollPill();
+      if (pendingJoin && !B.demo) {
+        history.replaceState(null, '', location.pathname);
+        doJoin(pendingJoin).catch(e => { console.error(e); toast(joinErr(e)); });
+      }
+    } else if (cur !== 'me' && !curBook()) pick('me');
+    else render();
+  }, e => { console.error(e); if (first) { first = false; pick('me'); } });
+}
+
+try {
+  B = DEMO ? demoBackend() : await firebaseBackend();
+  bind();
+  B.onUser(onUser);
+} catch (e) {
+  console.error(e);
+  $('gate').hidden = false; $('login').disabled = true;
+  $('loginErr').textContent = '서버에 연결하지 못했어요. 인터넷 연결을 확인하고 다시 열어 주세요.';
+}
+// 내 컴퓨터에서 미리 볼 때는 옛 파일이 남지 않도록 서비스 워커를 쓰지 않는다
+if ('serviceWorker' in navigator && !LOCAL) navigator.serviceWorker.register('sw.js').catch(() => {});
