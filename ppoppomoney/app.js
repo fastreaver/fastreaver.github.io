@@ -384,11 +384,15 @@ function fillSelect(id, list, extra) {
   const html = list.map(n => '<option>' + esc(n) + '</option>').join('');
   if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; if (list.includes(prev)) el.value = prev; }
 }
+// 직접 고르기 전에는 지출은 신용카드, 수입은 신용카드가 아닌 첫 결제수단으로 맞춘다
+let payAuto = true;
+const defPay = () => names('pay').find(n => n.includes('신용카드') === (kind === 'out')) ?? names('pay')[0];
 function renderForm() {
   $('btnTypeExpense').className = 'type-btn' + (kind === 'out' ? ' active-expense' : '');
   $('btnTypeIncome').className = 'type-btn' + (kind === 'in' ? ' active-income' : '');
   fillSelect('inpCategory', names(kind), editing?.o.k === kind ? editing.o.c : '');
   fillSelect('inpPayment', names('pay'), editing?.o.p);
+  if (payAuto && !editing) $('inpPayment').value = defPay();
   $('formHeading').textContent = editing ? '내역 수정' : '새 내역 입력';
   $('btnSubmitTx').textContent = editing ? '수정 완료' : '내역 추가하기';
   $('btnCancelEdit').classList.toggle('show', !!editing);
@@ -404,7 +408,7 @@ function renderInstallment() {
     : !rem ? '매달 ' + fmt(base) + '원 × ' + n + '개월 자동 저장'
     : '1회차 ' + fmt(base + rem) + '원, 2~' + n + '회차 ' + fmt(base) + '원 (총 ' + fmt(a) + '원)';
 }
-function clearForm() { for (const id of ['inpDesc', 'inpAmount', 'inpMemo']) $(id).value = ''; $('inpInstallment').value = '1'; }
+function clearForm() { for (const id of ['inpDesc', 'inpAmount', 'inpMemo']) $(id).value = ''; $('inpInstallment').value = '1'; payAuto = true; }
 function stopEdit() { if (editing) { editing = null; clearForm(); } $('inpDate').value = todayS; }
 function startEdit(id) {
   const o = entries[id]; if (!o) return;
@@ -562,9 +566,10 @@ function bind() {
   $('monthPills').onclick = e => { const b = e.target.closest('[data-m]'); if (b) go(year, +b.dataset.m); };
   for (const b of document.querySelectorAll('.nav-btn')) b.onclick = () => { tab = b.dataset.tab; render(); scrollTo(0, 0); };
 
-  $('btnTypeExpense').onclick = () => { kind = 'out'; renderForm(); };
-  $('btnTypeIncome').onclick = () => { kind = 'in'; renderForm(); };
-  $('inpPayment').onchange = $('inpInstallment').onchange = renderInstallment;
+  $('btnTypeExpense').onclick = () => { kind = 'out'; payAuto = true; renderForm(); };
+  $('btnTypeIncome').onclick = () => { kind = 'in'; payAuto = true; renderForm(); };
+  $('inpPayment').onchange = () => { payAuto = false; renderInstallment(); };
+  $('inpInstallment').onchange = renderInstallment;
   $('inpAmount').oninput = () => {
     // 쉼표를 넣으면서도 커서는 치던 자리에 둔다
     const el = $('inpAmount'), after = el.value.slice(el.selectionStart).replace(/\D/g, '').length;

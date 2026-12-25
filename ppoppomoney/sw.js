@@ -2,7 +2,7 @@
 // 앱 파일을 고쳐서 다시 올릴 때는 아래 버전 숫자를 하나 올리세요.
 // 완료각과 주소(fastreaver.github.io)를 함께 쓰므로 'gagyebu-' 로 시작하는 저장본만 다룬다.
 const PREFIX = 'gagyebu-';
-const VERSION = PREFIX + 'v2';
+const VERSION = PREFIX + 'v3';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'holidays.js', 'firebase-config.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', e => {
