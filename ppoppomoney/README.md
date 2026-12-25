@@ -49,4 +49,4 @@ python -m http.server 8092 --bind 127.0.0.1 --directory C:\pyin\ppoppomoney
 
 ## 앱을 고친 뒤 다시 올릴 때
 
-`sw.js` 의 `gagyebu-v1` 숫자를 하나 올리고, 2단계처럼 폴더째 올립니다.
+`sw.js` 의 `v2` 숫자를 하나 올리고, 2단계처럼 폴더째 올립니다.
