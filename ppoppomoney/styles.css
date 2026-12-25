@@ -1105,3 +1105,11 @@ html, body { overflow-x: clip; } /* hidden 이면 위의 버튼 고정이 안 �
 /* 글씨체: 전체를 한 가지로. 바꾸려면 여기와 index.html 의 글꼴 주소만 고친다 */
 html, body, .app-title, .gate h1, .summary-value, .tx-amount { font-family: "Pretendard Variable", Pretendard, "Malgun Gothic", "Apple SD Gothic Neo", sans-serif; }
 .app-title, .gate h1 { font-weight: 800; letter-spacing: -0.02em; }
+/* 카드 문자 붙여넣기 */
+.amount-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.amount-head .form-label { margin: 0; }
+.sms-btn { min-height: 40px; padding: 6px 14px; border: 1px solid var(--gold); border-radius: 20px; background: #FBF6EA; color: #6B5120; font-size: 0.88rem; font-weight: 700; cursor: pointer; }
+.sms-box { margin-bottom: 8px; padding: 10px; border: 1px solid var(--gold); border-radius: 9px; background: #FBF6EA; }
+.amount-group .sms-box .form-control { font-size: 1rem; text-align: left; font-weight: 400; resize: vertical; margin-bottom: 8px; font-family: inherit; }
+/* 안내 문구가 추가 버튼을 가리지 않게 위쪽에 띄운다 */
+#toast { top: calc(12px + env(safe-area-inset-top)); bottom: auto; pointer-events: none; border: 1px solid var(--gold); }

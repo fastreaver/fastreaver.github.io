@@ -5,6 +5,7 @@ const firebaseConfig = await import('./firebase-config.js?v=' + Date.now())
   .catch(() => null);
 
 import { holidayNames } from './holidays.js';
+import { parseSms, guessCat } from './sms.js';
 
 const FB_VER = '10.12.2';
 const qs = new URLSearchParams(location.search);
@@ -396,6 +397,7 @@ function renderForm() {
   $('formHeading').textContent = editing ? '내역 수정' : '새 내역 입력';
   $('btnSubmitTx').textContent = editing ? '수정 완료' : '내역 추가하기';
   $('btnCancelEdit').classList.toggle('show', !!editing);
+  $('btnSms').hidden = !!editing; if (editing) $('smsBox').hidden = true;
   $('tab-input').classList.toggle('editing', !!editing);
   renderInstallment();
 }
@@ -447,7 +449,40 @@ function submitTx() {
   $('inpDate').value = todayS; // 새 입력은 늘 오늘 날짜로 시작
 }
 
-/* ───────── 분류·결제수단 ───────── */
+/* ───────── 카드 문자로 채우기 ───────── */
+function showSmsBox(on) { $('smsBox').hidden = !on; $('inpSms').value = ''; if (on) $('inpSms').focus(); }
+async function pasteSms() {
+  let s = '';
+  try { s = await navigator.clipboard.readText(); } catch { return showSmsBox(true); } // 붙여넣기 권한이 없으면 직접 붙여넣는 칸을 연다
+  fillSms(s);
+}
+const isSms = s => /\d[\d,]*\s*원/.test(s) && /승인|출금|입금/.test(s) && /\d{1,2}[\/월.-]\s*\d{1,2}/.test(s);
+function fillSms(raw) {
+  const r = parseSms(raw, todayS);
+  if (r.err) return toast(r.err);
+  showSmsBox(false);
+  kind = r.k; clearForm(); renderForm();
+  // 결제수단: 카드사 이름이 든 것 → 같은 종류 → 기본값
+  const pays = names('pay'), type = r.check ? '체크' : r.bank ? '이체' : '신용카드';
+  const pay = pays.find(p => r.issuer && p.includes(r.issuer) && p.includes(type)) || pays.find(p => p.includes(type));
+  if (pay) { $('inpPayment').value = pay; payAuto = false; }
+  // 분류: 같은 가게를 전에 넣은 적이 있으면 그 분류를 따라간다
+  const old = Object.values(entries).filter(o => o.k === r.k && o.t === r.t && names(r.k).includes(o.c)).sort((x, y) => y.at - x.at)[0];
+  const cat = old?.c || (r.k === 'out' && [guessCat(r.t), '기타'].find(c => names('out').includes(c)));
+  if (cat) $('inpCategory').value = cat;
+  $('inpAmount').value = fmt(r.a); $('inpDesc').value = r.t; $('inpDate').value = r.d;
+  const box = $('inpInstallment'), fits = [...box.options].some(o => +o.value === r.n);
+  if (fits) box.value = String(r.n);
+  renderInstallment();
+  const dup = Object.values(entries).some(o => o.k === r.k && o.d === r.d && o.t === r.t && (o.a === r.a || (o.gn === r.n && r.n > 1)));
+  toast(dup ? '이미 넣은 내역 같아요. 확인하고 추가해 주세요.'
+    : !fits ? r.n + '개월 할부는 목록에 없어 일시불로 뒀어요.'
+    : !r.t ? '가게 이름을 찾지 못했어요. 내역을 적어 주세요.'
+    : !r.dated ? '날짜가 없어 오늘로 채웠어요. 확인하고 추가해 주세요.'
+    : '문자 내용을 채웠어요. 확인하고 추가해 주세요.');
+  if (!r.t) $('inpDesc').focus();
+}
+
 function saveNames(k, list) {
   const cats = { out: names('out'), in: names('in'), pay: names('pay'), [k]: list };
   if (cur === 'me') myCats = cats; else curBook().cats = cats;
@@ -570,7 +605,17 @@ function bind() {
   $('btnTypeIncome').onclick = () => { kind = 'in'; payAuto = true; renderForm(); };
   $('inpPayment').onchange = () => { payAuto = false; renderInstallment(); };
   $('inpInstallment').onchange = renderInstallment;
+  $('btnSms').onclick = pasteSms;
+  $('btnSmsClose').onclick = () => showSmsBox(false);
+  $('inpSms').oninput = () => { if ($('inpSms').value.trim()) fillSms($('inpSms').value); };
+  // 금액·내역 칸에 카드 문자를 통째로 붙여넣어도 알아서 채운다
+  for (const id of ['inpAmount', 'inpDesc']) $(id).onpaste = e => {
+    const s = e.clipboardData?.getData('text') || '';
+    if (!editing && isSms(s)) { e.preventDefault(); fillSms(s); }
+  };
+  $('inpDesc').oninput = () => { if (!editing && isSms($('inpDesc').value)) fillSms($('inpDesc').value); };
   $('inpAmount').oninput = () => {
+    if (!editing && isSms($('inpAmount').value)) { const s = $('inpAmount').value; $('inpAmount').value = ''; return fillSms(s); }
     // 쉼표를 넣으면서도 커서는 치던 자리에 둔다
     const el = $('inpAmount'), after = el.value.slice(el.selectionStart).replace(/\D/g, '').length;
     const n = el.value.replace(/\D/g, '').replace(/^0+/, '').slice(0, 10);

@@ -73,7 +73,15 @@
 
         <form id="txForm">
 <div class="form-group amount-group">
-              <label for="inpAmount" class="form-label">금액 (원)</label>
+              <div class="amount-head">
+                <label for="inpAmount" class="form-label">금액 (원)</label>
+                <button type="button" id="btnSms" class="sms-btn">문자 붙여넣기</button>
+              </div>
+              <div id="smsBox" class="sms-box" hidden>
+                <label for="inpSms" class="form-label">복사한 문자를 여기에 붙여넣으세요</label>
+                <textarea id="inpSms" class="form-control" rows="3" placeholder="칸을 길게 누르고 붙여넣기" autocomplete="off"></textarea>
+                <button type="button" id="btnSmsClose" class="sms-btn">닫기</button>
+              </div>
               <input type="text" inputmode="numeric" autocomplete="off" id="inpAmount" class="form-control" placeholder="0" required />
             </div>
 <div class="form-group">
