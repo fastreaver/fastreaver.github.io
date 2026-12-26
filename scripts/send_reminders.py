@@ -6,7 +6,7 @@ reminders 컬렉션에서 알릴 시간이 된 것을 찾아, 개인 할 일이�
 환경 변수
   FIREBASE_SERVICE_ACCOUNT  Firebase 서비스 계정 키(JSON 내용 전체) — GitHub Secrets 에 넣는다
   APP_URL                   알림을 눌렀을 때 열 앱 주소 (예: https://fastreaver.github.io/)
-  DRY_RUN=1                 보내지 않고 무엇을 보낼지만 출력
+  DRY_RUN=1                 보내지 않고 몇 대에 보낼지만 출력
 """
 from __future__ import annotations
 
@@ -82,10 +82,10 @@ def main() -> int:
 
         td = todo.to_dict() if todo.exists else None
         if not td or td.get("done") or int(td.get("fa") or 0) != int(r.get("fireAt") or -1):
-            print(f"- 건너뜀(바뀌었거나 지워짐): {snap.id}")
+            print("- 건너뜀(바뀌었거나 지워짐)")
             ref.delete(); continue
         if now - int(r["fireAt"]) > STALE_MS:
-            print(f"- 너무 늦어서 버림: {snap.id}")
+            print("- 너무 늦어서 버림")
             ref.delete(); continue
 
         tokens: list[tuple[str, object]] = []
@@ -99,7 +99,8 @@ def main() -> int:
             "url": f"{app_url}?l={key}&d={td.get('d', '')}",
             "tag": snap.id,
         }
-        print(f"- 보냄: {data['title']} / {data['body']} → 기기 {len(tokens)}대")
+        # 저장소가 공개라 실행 기록도 누구나 볼 수 있다 → 제목·팀 이름·ID 는 절대 출력하지 않는다
+        print(f"- 보낼 기기 {len(tokens)}대")
         if dry or not tokens:
             if not dry:
                 ref.delete()
@@ -114,7 +115,7 @@ def main() -> int:
             for resp, (tok, tref) in zip(res.responses, part_tokens):
                 if not resp.success:
                     ex = resp.exception
-                    print(f"  실패: {type(ex).__name__}: {ex}")
+                    print(f"  실패: {type(ex).__name__}")
                     if isinstance(ex, (messaging.UnregisteredError, messaging.SenderIdMismatchError)) or \
                             "not a valid FCM registration token" in str(ex):
                         tref.delete()  # 앱을 지웠거나 로그아웃한 기기
