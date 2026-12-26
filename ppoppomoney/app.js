@@ -150,6 +150,7 @@ let B = null, user = null, books = [], myCats = null;
 let cur = lsGet('gagyebu-cur', 'me');
 let entries = {}, fromCache = true, loadErr = false;
 let unsubE = null, unsubB = null, unsubC = null, watching = '';
+let lastDec = [], unsubP = null, watchingP = ''; // 1월 그래프에서 견줄 작년 12월 내역
 let todayS = ymd(new Date()), year = +todayS.slice(0, 4), month = +todayS.slice(5, 7);
 let tab = 'input', stat = 'month', day = ''; // stat: 통계 종류(month/year), day: 달력에서 고른 날(빈 값이면 한 달 전체)
 let kind = 'out', editing = null, toastT = 0, deferredInstall = null;
@@ -206,8 +207,9 @@ function watch() {
   if (watching === key) return;
   watching = key;
   if (unsubE) unsubE();
+  stopLastDec();
   entries = {}; fromCache = true; loadErr = false;
-  unsubE = B.watchEntries(cur, year + '-01-01', year + '-12-31', (m, cache) => {
+  unsubE =B.watchEntries(cur, year + '-01-01', year + '-12-31', (m, cache) => {
     if (watching !== key) return;
     entries = Object.fromEntries(Object.entries(m).filter(([, o]) => valid(o)).map(([id, o]) => [id, clean(o)]));
     fromCache = cache;
@@ -215,6 +217,23 @@ function watch() {
     if (editing && !entries[editing.id]) stopEdit();
     render();
   }, e => { console.error(e); loadErr = true; watching = ''; refreshStatus(); });
+}
+function stopLastDec() {
+  if (unsubP) unsubP();
+  unsubP = null; watchingP = ''; lastDec = [];
+}
+// 1월 그래프를 열 때만 작년 12월 한 달을 더 읽는다. 못 읽어도 비교만 빠지고 나머지는 그대로 쓴다
+function watchLastDec() {
+  const key = cur + '/' + year, pre = year - 1 + '-12-';
+  if (watchingP === key) return;
+  stopLastDec();
+  watchingP = key;
+  unsubP = B.watchEntries(cur, pre + '01', pre + '31', m => {
+    if (watchingP !== key) return;
+    const had = lastDec.length;
+    lastDec = Object.values(m).filter(valid).map(clean);
+    if ((had || lastDec.length) && tab === 'stats' && stat === 'graph' && month === 1) renderLine(monthList());
+  }, e => console.error(e));
 }
 function pick(id) {
   if (id !== 'me' && !books.some(b => b.id === id)) id = 'me';
@@ -476,6 +495,7 @@ function niceMax(v) {
 }
 const gridHtml = max => [1, 0.5, 0].map(r => '<span class="g-grid" style="bottom:' + r * 100 + '%"><em>' + won(max * r) + '</em></span>').join('');
 function renderGraph(list) {
+  if (month === 1) watchLastDec();
   renderBars(); renderPie(list); renderLine(list);
 }
 function renderBars() {
@@ -520,18 +540,18 @@ function changesHtml(now, prev, end) {
     return '<div class="g-chg-row"><span class="g-chg-name"><b>' + esc(x.c) + '</b><small>' + fmt(x.prev) + '원 → ' + fmt(x.now) + '원</small>' + (up && x.big ? '<small>가장 큰 지출: ' + esc(x.big.t) + ' ' + fmt(x.big.a) + '원</small>' : '') + '</span><strong class="' + (up ? 'up' : 'down') + '">' + (up ? '▲ ' : '▼ ') + fmt(Math.abs(x.diff)) + '원 ' + (up ? '늘었어요' : '줄었어요') + '</strong></div>';
   }).join('') : '<p>크게 변한 분류가 없어요.</p>') + '</div>';
 }
-// 1일부터 쌓인 지출을 지난달과 견준다. 1월은 작년 내역을 불러오지 않아 이번 달만 그린다
+// 1일부터 쌓인 지출을 지난달과 견준다. 1월은 작년 12월과 견준다
 function renderLine(list) {
   const days = m => new Date(year, m, 0).getDate(), n = days(month), key = ym();
   const run = (l, len) => { const a = Array(len).fill(0); for (const o of l) if (o.k === 'out') a[+o.d.slice(8) - 1] += o.a; for (let i = 1; i < len; i++) a[i] += a[i - 1]; return a; };
   const outs = list.filter(o => o.k === 'out'), last = Math.max(0, ...outs.map(o => +o.d.slice(8))), nowM = todayS.slice(0, 7);
   const end = key < nowM ? n : Math.max(last, key === nowM ? +todayS.slice(8) : 0);
-  const pre = year + '-' + pad(month - 1) + '-', prev = month > 1 ? Object.values(entries).filter(o => o.d.startsWith(pre)) : [], before = month > 1 ? run(prev, days(month - 1)) : [], cum = run(outs, n);
+  const pre = year + '-' + pad(month - 1) + '-', prev = month > 1 ? Object.values(entries).filter(o => o.d.startsWith(pre)) : lastDec, before = run(prev, days(month - 1)), cum = run(outs, n);
   const had = !!before.at(-1), top = Math.max(cum[n - 1], before.at(-1) || 0);
   $('gLineTitle').textContent = month + '월 지출 흐름';
   if (!top || !end) { $('gLine').innerHTML = '<div class="empty-state">해당 월의 지출 내역이 없습니다.</div>'; return; }
   const max = niceMax(top), x = i => i / 30 * 100, y = v => 100 - v / max * 100, path = a => a.map((v, i) => (i ? 'L' : 'M') + x(i).toFixed(2) + ' ' + y(v).toFixed(2)).join('');
-  $('gLine').innerHTML = '<div class="g-legend"><span><i class="ln" style="background:var(--exp-text)"></i>' + month + '월</span>' + (had ? '<span><i class="ln" style="background:#7B8296"></i>' + (month - 1) + '월</span>' : '') + '</div><p class="g-read" id="gLineRead"></p>' + (had ? changesHtml(list, prev, end) : '') + '<div class="g-plot g-line">' + gridHtml(max) +
+  $('gLine').innerHTML = '<div class="g-legend"><span><i class="ln" style="background:var(--exp-text)"></i>' + month + '월</span>' + (had ? '<span><i class="ln" style="background:#7B8296"></i>' + (month > 1 ? month - 1 : '작년 12') + '월</span>' : '') + '</div><p class="g-read" id="gLineRead"></p>' + (had ? changesHtml(list, prev, end) : '') + '<div class="g-plot g-line">' + gridHtml(max) +
     '<div class="g-area"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">' + (had ? '<path d="' + path(before) + '" stroke="#7B8296"/>' : '') + '<path d="' + path(cum.slice(0, end)) + '" stroke="var(--exp-text)"/></svg><i class="g-guide"></i>' + (had ? '<i class="g-dot" style="background:#7B8296"></i>' : '') + '<i class="g-dot now" style="background:var(--exp-text)"></i><input type="range" min="1" max="31" step="1" value="' + end + '" aria-label="날짜 고르기"></div>' +
     '<div class="g-days">' + [1, 10, 20, 31].map(i => '<span style="left:' + x(i - 1) + '%">' + i + '일</span>').join('') + '</div></div>';
   const box = $('gLine'), r = box.querySelector('input');
@@ -973,6 +993,7 @@ function bind() {
 function onUser(u) {
   user = u;
   for (const f of [unsubE, unsubB, unsubC]) if (f) f();
+  stopLastDec();
   unsubE = unsubB = unsubC = null; watching = ''; myCats = null; books = []; entries = {};
   $('gate').hidden = !!u; $('app').hidden = !u;
   if (!u) return;
