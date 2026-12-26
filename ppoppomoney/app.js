@@ -345,8 +345,8 @@ function render() {
   if (tab === 'input') renderList(list);
   else if (tab === 'stats') {
     for (const b of $('statTabs').children) b.setAttribute('aria-pressed', b.dataset.stat === stat);
-    $('statMonth').hidden = isYear; $('statYear').hidden = !isYear;
-    if (isYear) renderAnnual(); else { renderCal(list); renderDetail(list); renderStat('Exp', list, 'out'); renderStat('Inc', list, 'in'); }
+    $('statMonth').hidden = stat !== 'month'; $('statYear').hidden = !isYear; $('statGraph').hidden = stat !== 'graph';
+    if (isYear) renderAnnual(); else if (stat === 'graph') renderGraph(list); else { renderCal(list); renderDetail(list); renderStat('Exp', list, 'out'); renderStat('Inc', list, 'in'); }
   }
   else renderSettings();
   refreshStatus();
@@ -463,6 +463,76 @@ function renderAnnual() {
   const only = $('chkAnnualOnlyUsed').checked;
   $('annCatMatrixBody').innerHTML = tr('row-highlight', ['합계', fmt(to), ...out.map(fmt)]) +
     [...mat].filter(([, a]) => !only || add(a)).map(([c, a]) => tr('', [esc(c), '<strong>' + fmt(add(a)) + '</strong>', ...a.map(v => v ? fmt(v) : '-')])).join('');
+}
+
+/* ───────── 그래프 ───────── */
+const PIE = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2'], PIE_ETC = '#8A90A3', ETC = '\n그 외';
+let pieCat = '';
+const won = n => { const s = n < 0 ? '-' : '', a = Math.abs(n); return s + (a >= 1e8 ? +(a / 1e8).toFixed(1) + '억' : a >= 1e4 ? fmt(+(a / 1e4).toFixed(1)) + '만' : fmt(a)); };
+function niceMax(v) {
+  const p = 10 ** Math.floor(Math.log10(Math.max(v, 1000)));
+  return [1, 2, 4, 6, 8, 10].find(m => m * p >= v) * p;
+}
+const gridHtml = max => [1, 0.5, 0].map(r => '<span class="g-grid" style="bottom:' + r * 100 + '%"><em>' + won(max * r) + '</em></span>').join('');
+function renderGraph(list) {
+  renderBars(); renderPie(list); renderLine(list);
+}
+function renderBars() {
+  const inc = Array(12).fill(0), out = Array(12).fill(0);
+  for (const o of Object.values(entries)) (o.k === 'in' ? inc : out)[+o.d.slice(5, 7) - 1] += o.a;
+  const top = Math.max(...inc, ...out), m = month - 1;
+  $('gBarTitle').textContent = year + '년 월별 수입·지출';
+  if (!top) { $('gBar').innerHTML = '<div class="empty-state">' + year + '년에는 내역이 없습니다.</div>'; return; }
+  const max = niceMax(top), bar = (v, c) => '<i style="height:' + (v / max * 100).toFixed(2) + '%;background:var(--' + c + '-text)"' + (v ? '' : ' class="zero"') + '></i>';
+  $('gBar').innerHTML = '<p class="g-read"><strong>' + month + '월</strong> 수입 ' + fmt(inc[m]) + '원 · 지출 ' + fmt(out[m]) + '원</p><div class="g-plot g-bars">' + gridHtml(max) + '<div class="g-cols">' +
+    inc.map((v, i) => '<button type="button" data-gm="' + (i + 1) + '" aria-pressed="' + (i === m) + '" title="' + (i + 1) + '월 수입 ' + fmt(v) + '원, 지출 ' + fmt(out[i]) + '원" aria-label="' + (i + 1) + '월, 수입 ' + fmt(v) + '원, 지출 ' + fmt(out[i]) + '원"><span>' + bar(v, 'inc') + bar(out[i], 'exp') + '</span><b>' + (i + 1) + '</b></button>').join('') +
+    '</div></div><p class="g-note">달을 누르면 아래 그래프도 그 달로 바뀌어요.</p>';
+}
+// 분류 색은 그 해에 많이 쓴 차례로 정해서, 달을 바꿔도 같은 분류는 같은 색이다
+function renderPie(list) {
+  const yr = new Map(), m = new Map(), sum = total(list, 'out');
+  for (const o of Object.values(entries)) if (o.k === 'out') yr.set(o.c, (yr.get(o.c) || 0) + o.a);
+  const order = [...yr].sort((a, b) => b[1] - a[1]).map(x => x[0]), main = order.slice(0, order.length > 7 ? 6 : 7);
+  for (const o of list) if (o.k === 'out') { const c = main.includes(o.c) ? o.c : ETC; m.set(c, (m.get(c) || 0) + o.a); }
+  $('gPieTitle').textContent = month + '월 분류별 지출';
+  if (!sum) { $('gPie').innerHTML = '<div class="empty-state">해당 월의 지출 내역이 없습니다.</div>'; return; }
+  if (!m.has(pieCat)) pieCat = '';
+  const parts = [...main, ETC].filter(c => m.has(c)).map(c => ({ c, v: m.get(c), col: c === ETC ? PIE_ETC : PIE[main.indexOf(c)], name: c === ETC ? '그 외' : c }));
+  const pct = v => { const p = v / sum * 100; return p < 1 ? '1% 미만' : Math.round(p) + '%'; }, gap = parts.length > 1 ? 0.7 : 0, on = parts.find(p => p.c === pieCat);
+  let at = 0;
+  const arcs = parts.map(p => {
+    const len = p.v / sum * 100, s = '<circle cx="50" cy="50" r="40" pathLength="100" stroke="' + p.col + '" stroke-dasharray="' + Math.max(len - gap, 0.3).toFixed(2) + ' 100" stroke-dashoffset="' + (-at).toFixed(2) + '" data-gc="' + esc(p.c) + '"' + (on && on !== p ? ' class="dim"' : '') + '><title>' + esc(p.name) + ' ' + fmt(p.v) + '원 (' + pct(p.v) + ')</title></circle>';
+    at += len; return s;
+  }).join('');
+  $('gPie').innerHTML = '<div class="g-pie"><div class="g-donut"><svg viewBox="0 0 100 100" aria-hidden="true">' + arcs + '</svg><div class="g-mid"><span>' + esc(on ? on.name : '전체 지출') + '</span><strong>' + (on ? pct(on.v) : won(sum) + '원') + '</strong></div></div><div class="g-rows">' +
+    [...parts].sort((a, b) => (a.c === ETC) - (b.c === ETC) || b.v - a.v).map(p => '<button type="button" data-gc="' + esc(p.c) + '" aria-pressed="' + (p === on) + '"><i style="background:' + p.col + '"></i><span>' + esc(p.name) + '</span><b>' + fmt(p.v) + '원</b><em>' + pct(p.v) + '</em></button>').join('') + '</div></div>';
+}
+// 1일부터 쌓인 지출을 지난달과 견준다. 1월은 작년 내역을 불러오지 않아 이번 달만 그린다
+function renderLine(list) {
+  const days = m => new Date(year, m, 0).getDate(), n = days(month), key = ym();
+  const run = (l, len) => { const a = Array(len).fill(0); for (const o of l) if (o.k === 'out') a[+o.d.slice(8) - 1] += o.a; for (let i = 1; i < len; i++) a[i] += a[i - 1]; return a; };
+  const outs = list.filter(o => o.k === 'out'), last = Math.max(0, ...outs.map(o => +o.d.slice(8))), nowM = todayS.slice(0, 7);
+  const end = key < nowM ? n : Math.max(last, key === nowM ? +todayS.slice(8) : 0);
+  const pre = year + '-' + pad(month - 1) + '-', before = month > 1 ? run(Object.values(entries).filter(o => o.d.startsWith(pre)), days(month - 1)) : [], cum = run(outs, n);
+  const had = !!before.at(-1), top = Math.max(cum[n - 1], before.at(-1) || 0);
+  $('gLineTitle').textContent = month + '월 지출 흐름';
+  if (!top || !end) { $('gLine').innerHTML = '<div class="empty-state">해당 월의 지출 내역이 없습니다.</div>'; return; }
+  const max = niceMax(top), x = i => i / 30 * 100, y = v => 100 - v / max * 100, path = a => a.map((v, i) => (i ? 'L' : 'M') + x(i).toFixed(2) + ' ' + y(v).toFixed(2)).join('');
+  $('gLine').innerHTML = '<div class="g-legend"><span><i class="ln" style="background:var(--exp-text)"></i>' + month + '월</span>' + (had ? '<span><i class="ln" style="background:#7B8296"></i>' + (month - 1) + '월</span>' : '') + '</div><p class="g-read" id="gLineRead"></p><div class="g-plot g-line">' + gridHtml(max) +
+    '<div class="g-area"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">' + (had ? '<path d="' + path(before) + '" stroke="#7B8296"/>' : '') + '<path d="' + path(cum.slice(0, end)) + '" stroke="var(--exp-text)"/></svg><i class="g-guide"></i>' + (had ? '<i class="g-dot" style="background:#7B8296"></i>' : '') + '<i class="g-dot now" style="background:var(--exp-text)"></i><input type="range" min="1" max="31" step="1" value="' + end + '" aria-label="날짜 고르기"></div>' +
+    '<div class="g-days">' + [1, 10, 20, 31].map(i => '<span style="left:' + x(i - 1) + '%">' + i + '일</span>').join('') + '</div></div>';
+  const box = $('gLine'), r = box.querySelector('input');
+  const show = () => {
+    const i = Math.min(+r.value, end), v = cum[i - 1], b = had ? before[Math.min(i, before.length) - 1] : 0, diff = v - b;
+    box.querySelector('.g-guide').style.left = x(i - 1) + '%';
+    for (const [s, val] of [['.g-dot.now', v], ['.g-dot:not(.now)', b]]) { const e = box.querySelector(s); if (e) { e.style.left = x(i - 1) + '%'; e.style.top = y(val) + '%'; } }
+    const txt = i + '일까지 ' + fmt(v) + '원';
+    r.setAttribute('aria-valuetext', txt);
+    $('gLineRead').innerHTML = '<strong>' + txt + '</strong>' + (had ? '<br>지난달 이맘때' + (diff ? '보다 ' + fmt(Math.abs(diff)) + '원 ' + (diff > 0 ? '더 썼어요' : '덜 썼어요') : '와 똑같이 썼어요') : '');
+  };
+  r.oninput = show;
+  r.onpointermove = e => { if (e.pointerType !== 'mouse') return; const q = r.getBoundingClientRect(); r.value = Math.round((e.clientX - q.left) / q.width * 30) + 1; show(); };
+  show();
 }
 
 function renderSettings() {
@@ -766,7 +836,15 @@ function bind() {
     const ed = e.target.closest('[data-edit]'), del = e.target.closest('[data-del]');
     if (ed) startEdit(ed.dataset.edit); else if (del) askDelete(del.dataset.del);
   };
-  $('statTabs').onclick = e => { const b = e.target.closest('[data-stat]'); if (b) { stat = b.dataset.stat; render(); if (stat === 'month') scrollPill(); } };
+  $('statTabs').onclick = e => { const b = e.target.closest('[data-stat]'); if (b) { stat = b.dataset.stat; render(); if (stat !== 'year') scrollPill(); } };
+  $('statGraph').onclick = e => {
+    const m = e.target.closest('[data-gm]'), c = e.target.closest('[data-gc]');
+    if (m) { go(year, +m.dataset.gm); $('gBar').querySelector('[data-gm="' + m.dataset.gm + '"]')?.focus({ preventScroll: true }); }
+    else if (c) {
+      const k = c.dataset.gc; pieCat = pieCat === k ? '' : k; renderPie(monthList());
+      [...$('gPie').querySelectorAll('button')].find(b => b.dataset.gc === k)?.focus({ preventScroll: true });
+    }
+  };
   $('cal').onclick = e => {
     const b = e.target.closest('[data-day]'); if (!b) return;
     const d = b.dataset.day;
@@ -783,6 +861,7 @@ function bind() {
   $('monthlySummaryCards').onclick = e => {
     const b = e.target.closest('[data-sum]'); if (!b) return;
     const k = b.dataset.sum, off = !k || (flt.k === k && !flt.range && !day);
+    if (tab === 'stats') stat = 'month'; // 그래프에서 누르면 상세 내역이 있는 화면으로 간다
     flt = { ...FLT0, k: off ? '' : k }; day = '';
     render();
     // 목록이 화면 아래쪽에 있으면 보이게 올린다 (입력 탭은 합계 버튼도 같이 보이게)

@@ -163,6 +163,7 @@
       <div class="view-toggle stat-tabs" id="statTabs">
         <button type="button" data-stat="month" aria-pressed="true">월별 통계</button>
         <button type="button" data-stat="year" aria-pressed="false">연별 통계</button>
+        <button type="button" data-stat="graph" aria-pressed="false">그래프</button>
       </div>
       <div id="statMonth">
       <div class="card">
@@ -191,6 +192,22 @@
         </div>
         <div id="statsIncBody"></div>
       </div>
+      </div>
+
+      <div id="statGraph" hidden>
+        <div class="card wide">
+          <div class="card-header"><h2 id="gBarTitle" class="card-title"></h2></div>
+          <div class="g-legend"><span><i style="background:var(--inc-text)"></i>수입</span><span><i style="background:var(--exp-text)"></i>지출</span></div>
+          <div id="gBar"></div>
+        </div>
+        <div class="card">
+          <div class="card-header"><h2 id="gPieTitle" class="card-title"></h2></div>
+          <div id="gPie"></div>
+        </div>
+        <div class="card">
+          <div class="card-header"><h2 id="gLineTitle" class="card-title"></h2></div>
+          <div id="gLine"></div>
+        </div>
       </div>
 
       <div id="statYear" hidden>
