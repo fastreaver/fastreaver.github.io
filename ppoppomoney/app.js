@@ -316,6 +316,8 @@ async function askDelete(id) {
 }
 
 /* ───────── 그리기 ───────── */
+// 금액이 길면 글씨를 줄여 한 줄에 맞춘다
+const lenOf = (i, o) => { const n = Math.max(...[i, o, i - o].map(v => fmt(v).length)); return n > 11 ? 'xl' : n > 9 ? 'l' : ''; };
 function render() {
   const sel = $('selBook');
   sel.hidden = !books.length;
@@ -324,15 +326,13 @@ function render() {
   const now = +todayS.slice(0, 4), from = Math.min(now - 5, year), to = Math.max(now + 5, year);
   $('selYear').innerHTML = Array.from({ length: to - from + 1 }, (_, i) => '<option value="' + (from + i) + '">' + (from + i) + '년</option>').join('');
   $('selYear').value = year;
-  [...$('monthPills').children].forEach((p, i) => { p.classList.toggle('active', i + 1 === month); p.setAttribute('aria-pressed', i + 1 === month); });
-
-  const isYear = tab === 'stats' && stat === 'year'; // 연별 통계에서는 달을 고를 필요가 없다
-  $('monthPills').hidden = isYear;
+  const isYear = tab === 'stats' && stat === 'year';
+  [...$('monthPills').children].forEach((p, i) => { p.classList.toggle('active', !isYear && i + 1 === month); p.setAttribute('aria-pressed', !isYear && i + 1 === month); });
+  // 통계 종류를 바꿔도 버튼 자리가 움직이지 않게, 연간 합계도 월 합계와 같은 자리에 같은 크기로 둔다
   const list = monthList(), inc = total(list, 'in'), out = total(list, 'out');
   $('lblSumIncome').textContent = month + '월 수입'; $('lblSumExpense').textContent = month + '월 지출'; $('lblSumBalance').textContent = month + '월 잔액';
   $('valSumIncome').textContent = fmt(inc) + '원'; $('valSumExpense').textContent = fmt(out) + '원'; $('valSumBalance').textContent = fmt(inc - out) + '원';
-  const long = Math.max(fmt(inc).length, fmt(out).length, fmt(inc - out).length); // 금액이 길면 글씨를 줄여 한 줄에 맞춘다
-  $('monthlySummaryCards').dataset.len = long > 11 ? 'xl' : long > 9 ? 'l' : '';
+  $('monthlySummaryCards').dataset.len = lenOf(inc, out);
   $('monthlySummaryCards').classList.toggle('hidden', tab === 'settings' || isYear);
   for (const p of document.querySelectorAll('.tab-panel')) p.classList.toggle('active', p.id === 'tab-' + tab);
   for (const b of document.querySelectorAll('.nav-btn')) { b.classList.toggle('active', b.dataset.tab === tab); b.toggleAttribute('aria-current', b.dataset.tab === tab); }
@@ -345,7 +345,7 @@ function render() {
   if (tab === 'input') renderList(list);
   else if (tab === 'stats') {
     for (const b of $('statTabs').children) b.setAttribute('aria-pressed', b.dataset.stat === stat);
-    $('statMonth').hidden = stat !== 'month'; $('statYear').hidden = !isYear; $('statGraph').hidden = stat !== 'graph';
+    $('statMonth').hidden = stat !== 'month'; $('statYear').hidden = $('annualSummaryCards').hidden = !isYear; $('statGraph').hidden = stat !== 'graph';
     if (isYear) renderAnnual(); else if (stat === 'graph') renderGraph(list); else { renderCal(list); renderDetail(list); renderStat('Exp', list, 'out'); renderStat('Inc', list, 'in'); }
   }
   else renderSettings();
@@ -456,6 +456,7 @@ function renderAnnual() {
   const add = a => a.reduce((x, y) => x + y, 0), rate = (i, o) => i > 0 ? Math.round((i - o) / i * 100) + '%' : '-';
   const ti = add(inc), to = add(out), tr = (cls, cells) => '<tr class="' + cls + '">' + cells.map(c => '<td>' + c + '</td>').join('') + '</tr>';
   $('annTotInc').textContent = fmt(ti) + '원'; $('annTotExp').textContent = fmt(to) + '원'; $('annTotBal').textContent = fmt(ti - to) + '원'; $('annTotRate').textContent = rate(ti, to);
+  $('annualSummaryCards').dataset.len = lenOf(ti, to);
   $('annMonthlyTitle').textContent = year + '년 월별 요약';
   const avg = n => fmt(Math.round(n / 12));
   $('annMonthlyBody').innerHTML = tr('row-highlight', ['연간 합계', fmt(ti), fmt(to), fmt(ti - to), rate(ti, to)]) + tr('row-avg', ['월 평균', avg(ti), avg(to), avg(ti - to), rate(ti, to)]) +
@@ -793,7 +794,7 @@ function bind() {
   };
   $('selBook').onchange = e => pick(e.target.value);
   $('selYear').onchange = e => go(+e.target.value, month);
-  $('monthPills').onclick = e => { const b = e.target.closest('[data-m]'); if (b) go(year, +b.dataset.m); };
+  $('monthPills').onclick = e => { const b = e.target.closest('[data-m]'); if (b) { if (tab === 'stats' && stat === 'year') stat = 'month'; go(year, +b.dataset.m); } };
   for (const b of document.querySelectorAll('.nav-btn')) b.onclick = () => { tab = b.dataset.tab; render(); scrollTo(0, 0); };
 
   $('btnTypeExpense').onclick = () => { kind = 'out'; payAuto = catAuto = true; renderForm(); };

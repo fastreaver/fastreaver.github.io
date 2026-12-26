@@ -1214,3 +1214,10 @@ button.summary-card:focus-visible { outline-offset: -3px; }
   #statGraph:not([hidden]) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 28px; align-items: start; }
   #statGraph .wide { grid-column: 1 / -1; }
 }
+/* 연간 합계: 월 합계와 같은 자리, 같은 높이. 폰에서는 저축률을 빼고 세 칸 (저축률은 바로 아래 표에 있다) */
+#annualSummaryCards[hidden] { display: none; }
+#annualSummaryCards { grid-template-columns: repeat(4, 1fr); }
+.summary-card.rate { color: var(--gold-ink); }
+.summary-value { line-height: 1.5; min-height: 1.71rem; display: flex !important; align-items: center; justify-content: center; }
+@media (max-width: 759px) { #annualSummaryCards { grid-template-columns: repeat(3, 1fr); } #annualSummaryCards .rate { display: none; } }
+@media (max-width: 600px) { #statYear table:has(#annMonthlyBody) :is(th, td) { padding-left: 3px; padding-right: 3px; font-size: 0.8rem; letter-spacing: -0.05em; } }

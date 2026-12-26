@@ -160,6 +160,12 @@
 
     <!-- 탭 2: 통계 -->
     <section id="tab-stats" class="tab-panel">
+      <div id="annualSummaryCards" class="summary-grid" hidden>
+        <div class="summary-card income"><div class="summary-label">연간 수입</div><div id="annTotInc" class="summary-value">0원</div></div>
+        <div class="summary-card expense"><div class="summary-label">연간 지출</div><div id="annTotExp" class="summary-value">0원</div></div>
+        <div class="summary-card balance"><div class="summary-label">연간 잔액</div><div id="annTotBal" class="summary-value">0원</div></div>
+        <div class="summary-card rate"><div class="summary-label">연간 저축률</div><div id="annTotRate" class="summary-value">0%</div></div>
+      </div>
       <div class="view-toggle stat-tabs" id="statTabs">
         <button type="button" data-stat="month" aria-pressed="true">월별 통계</button>
         <button type="button" data-stat="year" aria-pressed="false">연별 통계</button>
@@ -211,25 +217,6 @@
       </div>
 
       <div id="statYear" hidden>
-      <div class="annual-summary-grid">
-        <div class="annual-card inc">
-          <div class="summary-label">연간 수입</div>
-          <div id="annTotInc" class="summary-value">0원</div>
-        </div>
-        <div class="annual-card exp">
-          <div class="summary-label">연간 지출</div>
-          <div id="annTotExp" class="summary-value">0원</div>
-        </div>
-        <div class="annual-card bal">
-          <div class="summary-label">연간 잔액</div>
-          <div id="annTotBal" class="summary-value">0원</div>
-        </div>
-        <div class="annual-card rate">
-          <div class="summary-label">연간 저축률</div>
-          <div id="annTotRate" class="summary-value">0%</div>
-        </div>
-      </div>
-
       <div class="card">
         <div class="card-header">
           <h2 id="annMonthlyTitle" class="card-title"></h2><button type="button" id="btnXlsYear" class="btn-sm">엑셀로 저장</button>
