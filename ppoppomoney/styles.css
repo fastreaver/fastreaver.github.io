@@ -1221,3 +1221,15 @@ button.summary-card:focus-visible { outline-offset: -3px; }
 .summary-value { line-height: 1.5; min-height: 1.71rem; display: flex !important; align-items: center; justify-content: center; }
 @media (max-width: 759px) { #annualSummaryCards { grid-template-columns: repeat(3, 1fr); } #annualSummaryCards .rate { display: none; } }
 @media (max-width: 600px) { #statYear table:has(#annMonthlyBody) :is(th, td) { padding-left: 3px; padding-right: 3px; font-size: 0.8rem; letter-spacing: -0.05em; } }
+/* 지출 흐름: 지난달보다 크게 변한 분류 */
+.g-chg { margin: -10px 0 26px; padding: 12px 12px 6px; border-radius: 10px; background: #F7F8FB; }
+.g-chg h3 { margin: 0 0 4px; font-size: 0.88rem; font-weight: 700; }
+.g-chg small { font-size: 0.78rem; font-weight: 500; color: var(--text-muted); }
+.g-chg p { margin: 6px 0; font-size: 0.86rem; color: var(--text-muted); }
+.g-chg-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; }
+.g-chg-row + .g-chg-row { border-top: 1px solid #E4E7EF; }
+.g-chg-name { min-width: 0; font-size: 0.92rem; overflow-wrap: anywhere; }
+.g-chg-name small { display: block; line-height: 1.45; font-variant-numeric: tabular-nums; }
+.g-chg-row strong { flex: none; font-size: 0.86rem; font-weight: 800; white-space: nowrap; }
+.g-chg .up { color: var(--exp-text); }
+.g-chg .down { color: var(--bal-text); }

@@ -508,18 +508,30 @@ function renderPie(list) {
   $('gPie').innerHTML = '<div class="g-pie"><div class="g-donut"><svg viewBox="0 0 100 100" aria-hidden="true">' + arcs + '</svg><div class="g-mid"><span>' + esc(on ? on.name : '전체 지출') + '</span><strong>' + (on ? pct(on.v) : won(sum) + '원') + '</strong></div></div><div class="g-rows">' +
     [...parts].sort((a, b) => (a.c === ETC) - (b.c === ETC) || b.v - a.v).map(p => '<button type="button" data-gc="' + esc(p.c) + '" aria-pressed="' + (p === on) + '"><i style="background:' + p.col + '"></i><span>' + esc(p.name) + '</span><b>' + fmt(p.v) + '원</b><em>' + pct(p.v) + '</em></button>').join('') + '</div></div>';
 }
+// 지난달 같은 날까지와 견줘 많이 늘거나 준 분류 셋. 1만 원 넘게, 그리고 20% 넘게 달라진 것만 고른다
+function changesHtml(now, prev, end) {
+  const m = new Map(), upto = l => l.filter(o => o.k === 'out' && +o.d.slice(8) <= end);
+  const at = c => m.get(c) || m.set(c, { c, now: 0, prev: 0, big: null }).get(c);
+  for (const o of upto(now)) { const x = at(o.c); x.now += o.a; if (!x.big || o.a > x.big.a) x.big = o; }
+  for (const o of upto(prev)) at(o.c).prev += o.a;
+  const top = [...m.values()].map(x => ({ ...x, diff: x.now - x.prev })).filter(x => Math.abs(x.diff) >= 10000 && Math.abs(x.diff) >= x.prev * 0.2).sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff)).slice(0, 3);
+  return '<div class="g-chg"><h3>지난달보다 크게 변한 분류 <small>' + end + '일까지 비교</small></h3>' + (top.length ? top.map(x => {
+    const up = x.diff > 0;
+    return '<div class="g-chg-row"><span class="g-chg-name"><b>' + esc(x.c) + '</b><small>' + fmt(x.prev) + '원 → ' + fmt(x.now) + '원</small>' + (up && x.big ? '<small>가장 큰 지출: ' + esc(x.big.t) + ' ' + fmt(x.big.a) + '원</small>' : '') + '</span><strong class="' + (up ? 'up' : 'down') + '">' + (up ? '▲ ' : '▼ ') + fmt(Math.abs(x.diff)) + '원 ' + (up ? '늘었어요' : '줄었어요') + '</strong></div>';
+  }).join('') : '<p>크게 변한 분류가 없어요.</p>') + '</div>';
+}
 // 1일부터 쌓인 지출을 지난달과 견준다. 1월은 작년 내역을 불러오지 않아 이번 달만 그린다
 function renderLine(list) {
   const days = m => new Date(year, m, 0).getDate(), n = days(month), key = ym();
   const run = (l, len) => { const a = Array(len).fill(0); for (const o of l) if (o.k === 'out') a[+o.d.slice(8) - 1] += o.a; for (let i = 1; i < len; i++) a[i] += a[i - 1]; return a; };
   const outs = list.filter(o => o.k === 'out'), last = Math.max(0, ...outs.map(o => +o.d.slice(8))), nowM = todayS.slice(0, 7);
   const end = key < nowM ? n : Math.max(last, key === nowM ? +todayS.slice(8) : 0);
-  const pre = year + '-' + pad(month - 1) + '-', before = month > 1 ? run(Object.values(entries).filter(o => o.d.startsWith(pre)), days(month - 1)) : [], cum = run(outs, n);
+  const pre = year + '-' + pad(month - 1) + '-', prev = month > 1 ? Object.values(entries).filter(o => o.d.startsWith(pre)) : [], before = month > 1 ? run(prev, days(month - 1)) : [], cum = run(outs, n);
   const had = !!before.at(-1), top = Math.max(cum[n - 1], before.at(-1) || 0);
   $('gLineTitle').textContent = month + '월 지출 흐름';
   if (!top || !end) { $('gLine').innerHTML = '<div class="empty-state">해당 월의 지출 내역이 없습니다.</div>'; return; }
   const max = niceMax(top), x = i => i / 30 * 100, y = v => 100 - v / max * 100, path = a => a.map((v, i) => (i ? 'L' : 'M') + x(i).toFixed(2) + ' ' + y(v).toFixed(2)).join('');
-  $('gLine').innerHTML = '<div class="g-legend"><span><i class="ln" style="background:var(--exp-text)"></i>' + month + '월</span>' + (had ? '<span><i class="ln" style="background:#7B8296"></i>' + (month - 1) + '월</span>' : '') + '</div><p class="g-read" id="gLineRead"></p><div class="g-plot g-line">' + gridHtml(max) +
+  $('gLine').innerHTML = '<div class="g-legend"><span><i class="ln" style="background:var(--exp-text)"></i>' + month + '월</span>' + (had ? '<span><i class="ln" style="background:#7B8296"></i>' + (month - 1) + '월</span>' : '') + '</div><p class="g-read" id="gLineRead"></p>' + (had ? changesHtml(list, prev, end) : '') + '<div class="g-plot g-line">' + gridHtml(max) +
     '<div class="g-area"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">' + (had ? '<path d="' + path(before) + '" stroke="#7B8296"/>' : '') + '<path d="' + path(cum.slice(0, end)) + '" stroke="var(--exp-text)"/></svg><i class="g-guide"></i>' + (had ? '<i class="g-dot" style="background:#7B8296"></i>' : '') + '<i class="g-dot now" style="background:var(--exp-text)"></i><input type="range" min="1" max="31" step="1" value="' + end + '" aria-label="날짜 고르기"></div>' +
     '<div class="g-days">' + [1, 10, 20, 31].map(i => '<span style="left:' + x(i - 1) + '%">' + i + '일</span>').join('') + '</div></div>';
   const box = $('gLine'), r = box.querySelector('input');
