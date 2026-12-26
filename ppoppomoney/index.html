@@ -45,18 +45,18 @@
 
     <!-- 상단 월별 요약 카드 (입력/통계 탭에서만 표시) -->
     <section id="monthlySummaryCards" class="summary-grid">
-      <div class="summary-card income">
-        <div id="lblSumIncome" class="summary-label">1월 수입</div>
-        <div id="valSumIncome" class="summary-value">0원</div>
-      </div>
-      <div class="summary-card expense">
-        <div id="lblSumExpense" class="summary-label">1월 지출</div>
-        <div id="valSumExpense" class="summary-value">0원</div>
-      </div>
-      <div class="summary-card balance">
-        <div id="lblSumBalance" class="summary-label">1월 잔액</div>
-        <div id="valSumBalance" class="summary-value">0원</div>
-      </div>
+      <button type="button" class="summary-card income" data-sum="in">
+        <span id="lblSumIncome" class="summary-label">1월 수입</span>
+        <span id="valSumIncome" class="summary-value">0원</span>
+      </button>
+      <button type="button" class="summary-card expense" data-sum="out">
+        <span id="lblSumExpense" class="summary-label">1월 지출</span>
+        <span id="valSumExpense" class="summary-value">0원</span>
+      </button>
+      <button type="button" class="summary-card balance" data-sum="">
+        <span id="lblSumBalance" class="summary-label">1월 잔액</span>
+        <span id="valSumBalance" class="summary-value">0원</span>
+      </button>
     </section>
 
     <!-- 탭 1: 입력 -->
@@ -140,7 +140,20 @@
         <div class="card-header">
           <h2 id="listTitle" class="card-title"></h2>
           <span id="listCount" class="badge-count">0건</span>
+          <button type="button" class="btn-sm flt-btn" aria-expanded="false" aria-controls="fltBox">필터</button>
         </div>
+        <!-- 필터 칸은 하나뿐이고, 보고 있는 탭의 목록 위로 옮겨 다닌다 -->
+        <div id="fltBox" class="flt-box" hidden>
+          <input type="search" id="fltQ" class="form-control" placeholder="가게, 메모, 금액 찾기" aria-label="찾을 말" autocomplete="off" enterkeyhint="search" />
+          <div class="flt-grid">
+            <select id="fltRange" class="form-control" aria-label="기간"><option value="">이 달</option><option value="year">올해 전체</option></select>
+            <select id="fltKind" class="form-control" aria-label="지출·수입"><option value="">지출+수입</option><option value="out">지출만</option><option value="in">수입만</option></select>
+            <select id="fltCat" class="form-control" aria-label="분류"></select>
+            <select id="fltPay" class="form-control" aria-label="결제수단"></select>
+            <select id="fltWho" class="form-control" aria-label="입력한 사람" hidden></select>
+          </div>
+        </div>
+        <div id="fltSum" class="flt-sum" hidden><span id="fltText" role="status"></span><button type="button" id="fltReset" class="btn-sm">필터 끄기</button></div>
         <div id="txList" class="tx-list"></div>
       </div>
     </section>
@@ -153,7 +166,7 @@
       </div>
       <div id="statMonth">
       <div class="card">
-        <div class="card-header"><h2 id="calTitle" class="card-title"></h2></div>
+        <div class="card-header"><h2 id="calTitle" class="card-title"></h2><button type="button" id="btnXlsMonth" class="btn-sm">엑셀로 저장</button></div>
         <div id="cal" class="cal"></div>
       </div>
       <div class="card detail">
@@ -161,6 +174,7 @@
           <h2 id="detTitle" class="card-title"></h2>
           <span id="detCount" class="badge-count">0건</span>
           <button type="button" id="detAll" class="btn-sm" hidden>한 달 모두 보기</button>
+          <button type="button" class="btn-sm flt-btn" aria-expanded="false" aria-controls="fltBox">필터</button>
         </div>
         <div id="detList" class="tx-list"></div>
       </div>
@@ -201,7 +215,7 @@
 
       <div class="card">
         <div class="card-header">
-          <h2 id="annMonthlyTitle" class="card-title">2027년 월별 요약</h2>
+          <h2 id="annMonthlyTitle" class="card-title"></h2><button type="button" id="btnXlsYear" class="btn-sm">엑셀로 저장</button>
         </div>
         <div class="table-wrap">
           <table>
@@ -259,6 +273,7 @@
       <div class="card">
         <div class="card-header">
           <h2 class="card-title">지출 분류 관리</h2>
+          <div class="order-toggle" data-order="out" role="group" aria-label="지출 분류 관리 순서"><button type="button" data-mode="auto">자동추천</button><button type="button" data-mode="hand">직접 정하기</button></div>
         </div>
         <div id="expCatTags" class="tag-list"></div>
         <div class="tag-add-row">
@@ -270,6 +285,7 @@
       <div class="card">
         <div class="card-header">
           <h2 class="card-title">수입 분류 관리</h2>
+          <div class="order-toggle" data-order="in" role="group" aria-label="수입 분류 관리 순서"><button type="button" data-mode="auto">자동추천</button><button type="button" data-mode="hand">직접 정하기</button></div>
         </div>
         <div id="incCatTags" class="tag-list"></div>
         <div class="tag-add-row">
@@ -281,6 +297,7 @@
       <div class="card">
         <div class="card-header">
           <h2 class="card-title">결제수단 관리</h2>
+          <div class="order-toggle" data-order="pay" role="group" aria-label="결제수단 관리 순서"><button type="button" data-mode="auto">자동추천</button><button type="button" data-mode="hand">직접 정하기</button></div>
         </div>
         <div id="payTags" class="tag-list"></div>
         <div class="tag-add-row">
@@ -313,12 +330,12 @@
       <div class="card">
         <div class="card-header"><h2 class="card-title">데이터 관리</h2></div>
         <div class="data-btn-group">
-          <button type="button" id="btnExportCsv" class="btn-outline">엑셀용 CSV 백업</button>
+          <button type="button" id="btnExportCsv" class="btn-outline">전체 백업 (CSV)</button>
           <button type="button" id="btnImportCsv" class="btn-outline">CSV 불러오기</button>
           <input type="file" id="csvFile" accept=".csv,text/csv" hidden>
           <button type="button" id="btnResetAll" class="btn-danger">내 가계부 초기화</button>
         </div>
-        <p class="helper-text">예전 오키가계부에서 저장한 CSV 백업 파일을 불러올 수 있어요. 같은 파일을 두 번 불러와도 내역이 겹치지 않아요.</p>
+        <p class="helper-text">예전 오키가계부에서 저장한 CSV 백업 파일을 불러올 수 있어요. 같은 파일을 두 번 불러와도 내역이 겹치지 않아요. 보기 좋은 엑셀 파일은 통계 탭의 "엑셀로 저장"에서 받으세요.</p>
       </div>
 
       <div class="card">

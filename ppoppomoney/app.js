@@ -6,6 +6,7 @@ const firebaseConfig = await import('./firebase-config.js?v=' + Date.now())
 
 import { holidayNames } from './holidays.js';
 import { parseSms, guessCat } from './sms.js';
+import { makeXlsx, ledgerBook } from './xlsx.js';
 
 const FB_VER = '10.12.2';
 const qs = new URLSearchParams(location.search);
@@ -210,6 +211,7 @@ function watch() {
     if (watching !== key) return;
     entries = Object.fromEntries(Object.entries(m).filter(([, o]) => valid(o)).map(([id, o]) => [id, clean(o)]));
     fromCache = cache;
+    if (!cache || Object.keys(entries).length) countUse();
     if (editing && !entries[editing.id]) stopEdit();
     render();
   }, e => { console.error(e); loadErr = true; watching = ''; refreshStatus(); });
@@ -218,7 +220,7 @@ function pick(id) {
   if (id !== 'me' && !books.some(b => b.id === id)) id = 'me';
   cur = id; lsSet('gagyebu-cur', cur);
   $('bookErr').textContent = '';
-  stopEdit(); watch(); render();
+  resetFilter(); stopEdit(); watch(); render();
   if (id !== 'me') $('bcName').value = curBook().name;
 }
 function go(y, m) {
@@ -228,6 +230,58 @@ function go(y, m) {
 function scrollPill() {
   const w = $('monthPills'), p = w.children[month - 1];
   if (p) w.scrollTo({ left: p.offsetLeft - w.offsetLeft - (w.clientWidth - p.offsetWidth) / 2, behavior: 'smooth' });
+}
+
+/* ───────── 자주 쓰는 순서 ───────── */
+// 올해와 작년에 쓴 횟수를 이 기기에 적어 두고 많이 쓴 이름부터 보여 준다 (1월에도 순서가 이어지게). 할부는 한 번으로 센다
+let useCount = lsGet('gagyebu-use', {});
+function countUse() {
+  const y = +todayS.slice(0, 4); if (year !== y && year !== y - 1) return;
+  const n = { out: {}, in: {}, payout: {}, payin: {} }, add = (o, k) => { o[k] = (o[k] || 0) + 1; };
+  for (const o of Object.values(entries)) if (o.gi <= 1) { add(n[o.k], o.c); add(n['pay' + o.k], o.p); }
+  const old = useCount[cur] || {};
+  useCount[cur] = { [y]: old[y], [y - 1]: old[y - 1], [year]: n };
+  lsSet('gagyebu-use', useCount);
+}
+function ranked(k, forKind = kind) {
+  const key = k === 'pay' ? 'pay' + forKind : k, ys = Object.values(useCount[cur] || {}), n = s => ys.reduce((a, u) => a + (u?.[key]?.[s] || 0), 0);
+  if (isHand(k)) return names(k);
+  return names(k).sort((a, b) => n(b) - n(a)); // 횟수가 같으면 설정에 있는 순서 그대로
+}
+
+// 순서를 직접 정할지는 이 기기에 적어 둔다. 정한 순서 자체는 이름 목록과 함께 서버에 저장된다
+let handMode = lsGet('gagyebu-hand', {}), dragging = false;
+const isHand = k => !!handMode[cur]?.[k];
+function setHand(k, on) {
+  if (isHand(k) === on) return;
+  (handMode[cur] ||= {})[k] = on; lsSet('gagyebu-hand', handMode);
+  payAuto = catAuto = true;
+  // 결제수단 순서를 손댄 적이 없으면, 늘 먼저 고르던 신용카드를 맨 위에 두고 시작한다
+  const list = names(k);
+  if (on && k === 'pay' && list.join() === DEF_CATS.pay.join()) saveNames(k, ['신용카드', ...list.filter(n => n !== '신용카드')]); else render();
+  toast(on ? '맨 위에 있는 항목이 먼저 선택돼요.' : '많이 쓴 순서로 보여 드려요.');
+}
+function dragRow(e) {
+  const grip = e.target.closest('.tag-grip'); if (!grip || e.button) return;
+  e.preventDefault();
+  const row = grip.closest('.tag-chip'), box = row.parentElement, k = row.querySelector('[data-tk]').dataset.tk, key = cur, before = names(k).join('\n');
+  dragging = true; row.classList.add('drag');
+  const move = ev => {
+    const y = ev.clientY, mid = r => { const b = r.getBoundingClientRect(); return b.top + b.height / 2; };
+    // 잡은 줄은 그대로 두고 옆줄을 옮긴다 (잡은 줄을 옮기면 손가락을 놓친 것으로 처리된다)
+    while (row.previousElementSibling && y < mid(row.previousElementSibling)) row.after(row.previousElementSibling);
+    while (row.nextElementSibling && y > mid(row.nextElementSibling)) row.before(row.nextElementSibling);
+    if (y < 80) scrollBy(0, -12); else if (y > innerHeight - 120) scrollBy(0, 12);
+  };
+  const on = [['pointermove', move], ['pointerup', end], ['pointercancel', end]];
+  function end(ev) {
+    for (const [t, f] of on) document.removeEventListener(t, f);
+    dragging = false; row.classList.remove('drag');
+    const list = [...box.children].map(r => r.dataset.name);
+    // 끄는 사이에 다른 기기에서 목록이 바뀌었으면 덮어쓰지 않는다
+    if (ev.type === 'pointerup' && cur === key && names(k).join('\n') === before && list.join('\n') !== before) saveNames(k, list); else render();
+  }
+  for (const [t, f] of on) document.addEventListener(t, f);
 }
 
 /* ───────── 저장 ───────── */
@@ -277,6 +331,8 @@ function render() {
   const list = monthList(), inc = total(list, 'in'), out = total(list, 'out');
   $('lblSumIncome').textContent = month + '월 수입'; $('lblSumExpense').textContent = month + '월 지출'; $('lblSumBalance').textContent = month + '월 잔액';
   $('valSumIncome').textContent = fmt(inc) + '원'; $('valSumExpense').textContent = fmt(out) + '원'; $('valSumBalance').textContent = fmt(inc - out) + '원';
+  const long = Math.max(fmt(inc).length, fmt(out).length, fmt(inc - out).length); // 금액이 길면 글씨를 줄여 한 줄에 맞춘다
+  $('monthlySummaryCards').dataset.len = long > 11 ? 'xl' : long > 9 ? 'l' : '';
   $('monthlySummaryCards').classList.toggle('hidden', tab === 'settings' || isYear);
   for (const p of document.querySelectorAll('.tab-panel')) p.classList.toggle('active', p.id === 'tab-' + tab);
   for (const b of document.querySelectorAll('.nav-btn')) { b.classList.toggle('active', b.dataset.tab === tab); b.toggleAttribute('aria-current', b.dataset.tab === tab); }
@@ -285,6 +341,7 @@ function render() {
   const sum = $('monthlySummaryCards'), next = tab === 'input' ? $('txList').closest('.card') : $('tab-input');
   if (sum.nextElementSibling !== next) next.before(sum);
   renderForm();
+  if (tab !== 'settings') renderFilter();
   if (tab === 'input') renderList(list);
   else if (tab === 'stats') {
     for (const b of $('statTabs').children) b.setAttribute('aria-pressed', b.dataset.stat === stat);
@@ -301,21 +358,66 @@ const txHtml = (list, empty) => list.length ? list.map(o => '<div class="tx-item
   '<div class="tx-right"><div class="tx-amount ' + CLS[o.k] + '">' + (o.k === 'in' ? '+' : '-') + fmt(o.a) + '원</div><div class="tx-actions">' +
   '<button type="button" class="btn-sm edit" data-edit="' + esc(o.id) + '">수정</button><button type="button" class="btn-sm delete" data-del="' + esc(o.id) + '">삭제</button></div></div></div>').join('')
   : '<div class="empty-state">' + empty + '</div>';
+/* ───────── 필터 ───────── */
+// 목록만 거른다. 위쪽 합계와 달력, 분류별 통계는 늘 전체 금액이다
+const FLT0 = { q: '', range: '', k: '', c: '', p: '', who: '' };
+let flt = { ...FLT0 }, fltOpen = false;
+const fltOn = () => Object.values(flt).some(Boolean);
+const yearList = () => Object.entries(entries).map(([id, o]) => ({ id, ...o })).sort((a, b) => a.d < b.d ? 1 : a.d > b.d ? -1 : b.at - a.at);
+function applyFilter(list) {
+  const q = flt.q.trim().toLowerCase(), n = /^[\d,]+원?$/.test(q) ? q.replace(/\D/g, '') : '';
+  return list.filter(o => (!flt.k || o.k === flt.k) && (!flt.c || o.c === flt.c) && (!flt.p || o.p === flt.p) && (!flt.who || o.byName === flt.who) &&
+    (!q || (o.t + ' ' + o.m + ' ' + o.c + ' ' + o.p).toLowerCase().includes(q) || (n && String(o.a).includes(n))));
+}
+function renderFilter() {
+  const card = $(tab === 'input' ? 'txList' : 'detList');
+  if ($('fltSum').nextElementSibling !== card) card.before($('fltBox'), $('fltSum'));
+  const all = Object.values(entries), uniq = a => [...new Set(a.filter(Boolean))];
+  const opts = (id, first, list, v) => {
+    if (v && !list.includes(v)) list = [...list, v];
+    const h = '<option value="">' + first + '</option>' + list.map(n => '<option value="' + esc(n) + '">' + esc(n) + '</option>').join('');
+    if ($(id).dataset.html !== h) { $(id).innerHTML = h; $(id).dataset.html = h; }
+    $(id).value = v;
+  };
+  const ks = flt.k ? [flt.k] : ['out', 'in'], who = cur === 'me' ? [] : uniq(all.map(o => o.byName));
+  opts('fltCat', '모든 분류', uniq([...ks.flatMap(k => ranked(k)), ...all.filter(o => ks.includes(o.k)).map(o => o.c)]), flt.c);
+  opts('fltPay', '모든 결제수단', uniq([...ranked('pay', flt.k || 'out'), ...all.map(o => o.p)]), flt.p);
+  opts('fltWho', '모든 사람', who, flt.who);
+  $('fltWho').hidden = who.length < 2 && !flt.who;
+  $('fltRange').value = flt.range; $('fltRange').options[0].text = month + '월' + (tab === 'stats' && day ? ' ' + +day.slice(8) + '일' : ''); $('fltRange').options[1].text = year + '년 전체';
+  $('fltKind').value = flt.k;
+  if ($('fltQ').value !== flt.q) $('fltQ').value = flt.q;
+  for (const b of $('monthlySummaryCards').children) if (b.dataset.sum) b.setAttribute('aria-pressed', flt.k === b.dataset.sum);
+  $('fltBox').hidden = !fltOpen; $('fltSum').hidden = !fltOn();
+  for (const b of document.querySelectorAll('.flt-btn')) { b.classList.toggle('on', fltOn()); b.setAttribute('aria-expanded', fltOpen); }
+}
+function fltSummary(list) {
+  const out = total(list, 'out'), inc = total(list, 'in');
+  $('fltText').textContent = list.length + '건' + (out || !inc ? ' · 지출 ' + fmt(out) + '원' : '') + (inc ? ' · 수입 ' + fmt(inc) + '원' : '');
+}
+function resetFilter() { flt = { ...FLT0 }; fltOpen = false; }
+function renderLists() {
+  const list = monthList();
+  renderFilter();
+  if (tab === 'input') renderList(list); else if (tab === 'stats') renderDetail(list);
+}
 function renderList(list) {
-  $('listTitle').textContent = month + '월 내역';
+  if (flt.range) list = yearList();
+  list = applyFilter(list); fltSummary(list);
+  $('listTitle').textContent = (flt.range ? year + '년' : month + '월') + (flt.k ? ' ' + KIND[flt.k] : '') + ' 내역';
   $('listCount').textContent = list.length + '건';
-  $('txList').innerHTML = txHtml(list, '등록된 내역이 없습니다. 새 내역을 입력해 보세요.');
+  $('txList').innerHTML = txHtml(list, fltOn() ? '조건에 맞는 내역이 없습니다.' : '등록된 내역이 없습니다. 새 내역을 입력해 보세요.');
 }
 // 달력 아래 상세 내역: 날을 고르면 그날만, 아니면 한 달 전체
 function renderDetail(list) {
-  if (day) list = list.filter(o => o.d === day);
+  if (flt.range) list = yearList(); else if (day) list = list.filter(o => o.d === day);
+  list = applyFilter(list); fltSummary(list);
   $('calTitle').textContent = year + '년 ' + month + '월';
-  $('detTitle').textContent = month + '월 ' + (day ? +day.slice(8) + '일 ' : '') + '상세 내역';
+  $('detTitle').textContent = (flt.range ? year + '년 ' : month + '월 ' + (day ? +day.slice(8) + '일 ' : '')) + (flt.k ? KIND[flt.k] + ' ' : '') + '상세 내역';
   $('detCount').textContent = list.length + '건';
-  $('detAll').hidden = !day;
-  $('detList').innerHTML = txHtml(list, day ? '이 날은 내역이 없습니다.' : '이 달은 내역이 없습니다.');
+  $('detAll').hidden = !day || !!flt.range;
+  $('detList').innerHTML = txHtml(list, fltOn() ? '조건에 맞는 내역이 없습니다.' : day ? '이 날은 내역이 없습니다.' : '이 달은 내역이 없습니다.');
 }
-
 const short = n => n >= 1000000 ? fmt(Math.floor(n / 10000)) + '만' : fmt(n);
 function renderCal(list) {
   const byDay = {};
@@ -330,13 +432,15 @@ function renderCal(list) {
   $('cal').innerHTML = h;
 }
 
+let openCat = ''; // 분류별 통계에서 펼쳐 둔 분류 ('out:식비' 꼴)
 function renderStat(id, list, k) {
   const sum = total(list, k), m = new Map();
   for (const o of list) if (o.k === k) m.set(o.c, (m.get(o.c) || 0) + o.a);
   $('stats' + id + 'Title').textContent = month + '월 분류별 ' + KIND[k];
   $('stats' + id + 'Body').innerHTML = m.size ? [...m].sort((a, b) => b[1] - a[1]).map(([c, v]) => {
-    const pct = v / sum * 100;
-    return '<div class="stat-row"><div class="stat-top"><span>' + esc(c) + '</span><span>' + fmt(v) + '원 (' + (pct < 1 ? '1% 미만' : Math.round(pct) + '%') + ')</span></div><div class="stat-bar-bg"><div class="stat-bar-fill ' + CLS[k] + '" style="width:' + pct.toFixed(1) + '%"></div></div></div>';
+    const pct = v / sum * 100, key = k + ':' + c, open = openCat === key;
+    return '<div class="stat-row"><button type="button" class="stat-btn" data-cat="' + esc(key) + '" aria-expanded="' + open + '"><span class="stat-top"><span class="stat-name">' + esc(c) + '</span><span>' + fmt(v) + '원 (' + (pct < 1 ? '1% 미만' : Math.round(pct) + '%') + ')</span></span><span class="stat-bar-bg"><span class="stat-bar-fill ' + CLS[k] + '" style="width:' + pct.toFixed(1) + '%"></span></span></button>' +
+      (open ? '<div class="tx-list stat-list">' + txHtml(list.filter(o => o.k === k && o.c === c)) + '</div>' : '') + '</div>';
   }).join('') : '<div class="empty-state">해당 월의 ' + KIND[k] + ' 내역이 없습니다.</div>';
 }
 
@@ -362,8 +466,17 @@ function renderAnnual() {
 }
 
 function renderSettings() {
-  for (const [id, k, cls] of [['expCatTags', 'out', 'exp'], ['incCatTags', 'in', 'inc'], ['payTags', 'pay', 'pay']])
-    $(id).innerHTML = names(k).map(n => '<span class="tag-chip ' + cls + '"><span>' + esc(n) + '</span><button type="button" class="tag-del-btn" data-tk="' + k + '" data-tag="' + esc(n) + '" aria-label="' + esc(n) + ' 삭제">×</button></span>').join('');
+  if (!dragging) for (const [id, k, cls] of [['expCatTags', 'out', 'exp'], ['incCatTags', 'in', 'inc'], ['payTags', 'pay', 'pay']]) {
+    const hand = isHand(k), list = names(k);
+    for (const b of document.querySelector('[data-order="' + k + '"]').children) b.setAttribute('aria-pressed', (b.dataset.mode === 'hand') === hand);
+    $(id).classList.toggle('hand', hand);
+    $(id).innerHTML = list.map((n, i) => {
+      const at = 'type="button" data-tk="' + k + '" ', e = esc(n);
+      return '<span class="tag-chip ' + cls + '" data-name="' + e + '">' + (hand ? '<span class="tag-grip" aria-hidden="true"></span>' : '') + '<span class="tag-name">' + e + '</span>' +
+        (hand ? '<button ' + at + 'class="tag-mv" data-mv="-1" aria-label="' + e + ' 위로"' + (i ? '' : ' disabled') + '>▲</button><button ' + at + 'class="tag-mv" data-mv="1" aria-label="' + e + ' 아래로"' + (i < list.length - 1 ? '' : ' disabled') + '>▼</button>' : '') +
+        '<button ' + at + 'class="tag-del-btn" data-tag="' + e + '" aria-label="' + e + ' 삭제">×</button></span>';
+    }).join('');
+  }
   const b = curBook();
   $('bookCur').hidden = !b; $('btnResetAll').hidden = !!b;
   if (b) {
@@ -386,13 +499,14 @@ function fillSelect(id, list, extra) {
   if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; if (list.includes(prev)) el.value = prev; }
 }
 // 직접 고르기 전에는 지출은 신용카드, 수입은 신용카드가 아닌 첫 결제수단으로 맞춘다
-let payAuto = true;
-const defPay = () => names('pay').find(n => n.includes('신용카드') === (kind === 'out')) ?? names('pay')[0];
+let payAuto = true, catAuto = true; // 분류는 직접 고르기 전까지 가장 많이 쓴 것
+const defPay = () => isHand('pay') && kind === 'out' ? names('pay')[0] : ranked('pay').find(n => n.includes('신용카드') === (kind === 'out')) ?? ranked('pay')[0];
 function renderForm() {
   $('btnTypeExpense').className = 'type-btn' + (kind === 'out' ? ' active-expense' : '');
   $('btnTypeIncome').className = 'type-btn' + (kind === 'in' ? ' active-income' : '');
-  fillSelect('inpCategory', names(kind), editing?.o.k === kind ? editing.o.c : '');
-  fillSelect('inpPayment', names('pay'), editing?.o.p);
+  fillSelect('inpCategory', ranked(kind), editing?.o.k === kind ? editing.o.c : '');
+  if (catAuto && !editing) $('inpCategory').value = ranked(kind)[0];
+  fillSelect('inpPayment', ranked('pay'), editing?.o.p);
   if (payAuto && !editing) $('inpPayment').value = defPay();
   $('formHeading').textContent = editing ? '내역 수정' : '새 내역 입력';
   $('btnSubmitTx').textContent = editing ? '수정 완료' : '내역 추가하기';
@@ -410,7 +524,7 @@ function renderInstallment() {
     : !rem ? '매달 ' + fmt(base) + '원 × ' + n + '개월 자동 저장'
     : '1회차 ' + fmt(base + rem) + '원, 2~' + n + '회차 ' + fmt(base) + '원 (총 ' + fmt(a) + '원)';
 }
-function clearForm() { for (const id of ['inpDesc', 'inpAmount', 'inpMemo']) $(id).value = ''; $('inpInstallment').value = '1'; payAuto = true; }
+function clearForm() { for (const id of ['inpDesc', 'inpAmount', 'inpMemo']) $(id).value = ''; $('inpInstallment').value = '1'; payAuto = catAuto = true; }
 function stopEdit() { if (editing) { editing = null; clearForm(); } $('inpDate').value = todayS; }
 function startEdit(id) {
   const o = entries[id]; if (!o) return;
@@ -435,6 +549,7 @@ function submitTx() {
     toast('내역을 수정했습니다.');
   } else {
     Object.assign(o, { at: Date.now(), by: cur === 'me' ? '' : user.uid, byName: cur === 'me' ? '' : user.name });
+    resetFilter(); // 방금 넣은 내역이 필터에 가려지지 않게
     const n = canSplit() ? +$('inpInstallment').value : 1;
     if (n > 1) {
       if (a < n) return toast('할부 금액이 너무 작아요.');
@@ -463,13 +578,13 @@ function fillSms(raw) {
   showSmsBox(false);
   kind = r.k; clearForm(); renderForm();
   // 결제수단: 카드사 이름이 든 것 → 같은 종류 → 기본값
-  const pays = names('pay'), type = r.check ? '체크' : r.bank ? '이체' : '신용카드';
+  const pays = ranked('pay'), type = r.check ? '체크' : r.bank ? '이체' : '신용카드';
   const pay = pays.find(p => r.issuer && p.includes(r.issuer) && p.includes(type)) || pays.find(p => p.includes(type));
   if (pay) { $('inpPayment').value = pay; payAuto = false; }
   // 분류: 같은 가게를 전에 넣은 적이 있으면 그 분류를 따라간다
   const old = Object.values(entries).filter(o => o.k === r.k && o.t === r.t && names(r.k).includes(o.c)).sort((x, y) => y.at - x.at)[0];
   const cat = old?.c || (r.k === 'out' && [guessCat(r.t), '기타'].find(c => names('out').includes(c)));
-  if (cat) $('inpCategory').value = cat;
+  if (cat) { $('inpCategory').value = cat; catAuto = false; }
   $('inpAmount').value = fmt(r.a); $('inpDesc').value = r.t; $('inpDate').value = r.d;
   const box = $('inpInstallment'), fits = [...box.options].some(o => +o.value === r.n);
   if (fits) box.value = String(r.n);
@@ -503,15 +618,25 @@ function addName(input, k) {
 const CSV_HEAD = ['날짜', '구분', '분류', '내역', '금액', '결제수단', '할부', '비고'];
 // 엑셀이 글자를 수식으로 실행하지 않게 = + - @ 로 시작하면 ' 를 붙인다 (불러올 때 뗀다)
 const csvCell = v => { let s = String(v ?? ''); if (typeof v === 'string' && /^[=+\-@\t\r]/.test(s)) s = "'" + s; return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+function saveFile(parts, type, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(parts, { type })); a.download = name;
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+// 보고 있는 달(또는 한 해)을 엑셀로. 필터와 상관없이 전체를 담는다
+function exportXlsx(m) {
+  const list = (m ? monthList() : yearList()).reverse(), what = year + '년' + (m ? ' ' + m + '월' : '');
+  if (!list.length) return toast(what + '에는 저장할 내역이 없어요.');
+  const book = curBook()?.name.replace(/[\\/:*?"<>|]/g, ' ').trim();
+  saveFile(makeXlsx(ledgerBook(list, year, m)), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', '뽀뽀머니_' + (book ? book + '_' : '') + what.replace(' ', '_') + '.xlsx');
+  toast(what + ' 내역 ' + list.length + '건을 엑셀 파일로 저장했습니다.');
+}
 async function exportCsv() {
   let m; try { m = await B.all(cur); } catch (e) { return fail(e); }
   const list = Object.values(m).filter(valid).map(clean).sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : a.at - b.at);
   if (!list.length) return toast('백업할 내역이 없어요.');
   const text = '\uFEFF' + [CSV_HEAD, ...list.map(o => [o.d, KIND[o.k], o.c, o.t, o.a, o.p, o.gn > 1 ? '할부 ' + o.gi + '/' + o.gn : '일시불', o.m])].map(r => r.map(csvCell).join(',')).join('\r\n');
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
-  a.download = '뽀뽀머니_백업_' + todayS + '.csv';
-  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  saveFile([text], 'text/csv;charset=utf-8', '뽀뽀머니_백업_' + todayS + '.csv');
   toast(list.length + '건을 CSV 파일로 저장했습니다.');
 }
 function parseCsv(text) {
@@ -601,8 +726,9 @@ function bind() {
   $('monthPills').onclick = e => { const b = e.target.closest('[data-m]'); if (b) go(year, +b.dataset.m); };
   for (const b of document.querySelectorAll('.nav-btn')) b.onclick = () => { tab = b.dataset.tab; render(); scrollTo(0, 0); };
 
-  $('btnTypeExpense').onclick = () => { kind = 'out'; payAuto = true; renderForm(); };
-  $('btnTypeIncome').onclick = () => { kind = 'in'; payAuto = true; renderForm(); };
+  $('btnTypeExpense').onclick = () => { kind = 'out'; payAuto = catAuto = true; renderForm(); };
+  $('btnTypeIncome').onclick = () => { kind = 'in'; payAuto = catAuto = true; renderForm(); };
+  $('inpCategory').onchange = () => { catAuto = false; };
   $('inpPayment').onchange = () => { payAuto = false; renderInstallment(); };
   $('inpInstallment').onchange = renderInstallment;
   $('btnSms').onclick = pasteSms;
@@ -627,7 +753,16 @@ function bind() {
   };
   $('txForm').onsubmit = e => { e.preventDefault(); submitTx(); };
   $('btnCancelEdit').onclick = () => { tab = editing?.back || tab; stopEdit(); render(); };
-  $('txList').onclick = $('detList').onclick = e => {
+  $('txList').onclick = $('detList').onclick = $('statsExpBody').onclick = $('statsIncBody').onclick = e => {
+    const cat = e.target.closest('[data-cat]');
+    if (cat) {
+      const key = cat.dataset.cat, y = cat.getBoundingClientRect().top;
+      openCat = openCat === key ? '' : key; render();
+      // 위에 펼쳐져 있던 분류가 접혀도 누른 줄은 제자리에 있게 한다
+      const now = [...document.querySelectorAll('[data-cat]')].find(b => b.dataset.cat === key);
+      if (now) { scrollBy({ top: now.getBoundingClientRect().top - y, behavior: 'instant' }); now.focus({ preventScroll: true }); }
+      return;
+    }
     const ed = e.target.closest('[data-edit]'), del = e.target.closest('[data-del]');
     if (ed) startEdit(ed.dataset.edit); else if (del) askDelete(del.dataset.del);
   };
@@ -636,9 +771,25 @@ function bind() {
     const b = e.target.closest('[data-day]'); if (!b) return;
     const d = b.dataset.day;
     day = day === d ? '' : d; // 같은 날을 다시 누르면 한 달 전체
+    flt.range = '';
     render(); $('cal').querySelector('[data-day="' + d + '"]').focus({ preventScroll: true });
   };
   $('detAll').onclick = () => { day = ''; render(); };
+  for (const b of document.querySelectorAll('.flt-btn')) b.onclick = () => { fltOpen = !fltOpen; renderFilter(); };
+  $('fltQ').oninput = () => { flt.q = $('fltQ').value; renderLists(); };
+  for (const [id, k] of [['fltRange', 'range'], ['fltKind', 'k'], ['fltCat', 'c'], ['fltPay', 'p'], ['fltWho', 'who']])
+    $(id).onchange = () => { flt[k] = $(id).value; if (k === 'k') flt.c = ''; renderLists(); };
+  // 위쪽 합계를 누르면 그 달의 수입·지출만 목록에 보인다. 한 번 더 누르거나 잔액을 누르면 전체
+  $('monthlySummaryCards').onclick = e => {
+    const b = e.target.closest('[data-sum]'); if (!b) return;
+    const k = b.dataset.sum, off = !k || (flt.k === k && !flt.range && !day);
+    flt = { ...FLT0, k: off ? '' : k }; day = '';
+    render();
+    // 목록이 화면 아래쪽에 있으면 보이게 올린다 (입력 탭은 합계 버튼도 같이 보이게)
+    const card = $(tab === 'input' ? 'txList' : 'detList').closest('.card');
+    if (card.getBoundingClientRect().top > innerHeight * 0.45) (tab === 'input' ? $('monthlySummaryCards') : card).scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+  $('fltReset').onclick = () => { resetFilter(); renderLists(); };
   // 연별 표에서 달을 누르면 그 달의 월별 통계로
   $('annMonthlyBody').onclick = e => { const b = e.target.closest('[data-goto]'); if (b) { stat = 'month'; go(year, +b.dataset.goto); scrollTo(0, 0); } };
   $('chkAnnualOnlyUsed').onchange = renderAnnual;
@@ -649,13 +800,26 @@ function bind() {
     $(inp).onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); addName(inp, k); } };
   }
   $('tab-settings').addEventListener('click', e => {
+    const mv = e.target.closest('[data-mv]');
+    if (mv) {
+      const k = mv.dataset.tk, l = names(k), name = mv.closest('.tag-chip').dataset.name, i = l.indexOf(name), j = i + +mv.dataset.mv;
+      if (i < 0 || j < 0 || j >= l.length) return;
+      [l[i], l[j]] = [l[j], l[i]]; saveNames(k, l);
+      const row = [...document.querySelectorAll('.tag-list.hand .tag-chip')].find(r => r.dataset.name === name && r.querySelector('[data-tk]').dataset.tk === k);
+      (row?.querySelector('[data-mv="' + mv.dataset.mv + '"]:not(:disabled)') || row?.querySelector('[data-mv]:not(:disabled)'))?.focus({ preventScroll: true });
+      return;
+    }
     const b = e.target.closest('[data-tag]'); if (!b) return;
     const list = names(b.dataset.tk);
     if (list.length <= 1) return toast('최소 1개 이상의 항목은 남겨두어야 합니다.');
     saveNames(b.dataset.tk, list.filter(n => n !== b.dataset.tag));
     toast("'" + b.dataset.tag + "' 항목을 삭제했습니다. 기존 내역은 그대로예요.");
   });
+  for (const o of document.querySelectorAll('.order-toggle')) o.onclick = e => { const b = e.target.closest('[data-mode]'); if (b) setHand(o.dataset.order, b.dataset.mode === 'hand'); };
+  for (const id of ['expCatTags', 'incCatTags', 'payTags']) $(id).onpointerdown = dragRow;
   $('btnExportCsv').onclick = exportCsv;
+  $('btnXlsMonth').onclick = () => exportXlsx(month);
+  $('btnXlsYear').onclick = () => exportXlsx(0);
   $('btnImportCsv').onclick = () => $('csvFile').click();
   $('csvFile').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) importCsv(f).catch(fail); };
   $('btnResetAll').onclick = () => openModal('내 가계부 초기화', '모든 해의 수입·지출 내역과 분류 설정을 지울까요? 되돌릴 수 없으니 먼저 CSV로 백업해 두세요.', [
